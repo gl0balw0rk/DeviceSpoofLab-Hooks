@@ -28,6 +28,8 @@ PRODUCTION_SOURCES = [
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "utils" / "LegacyPixelBaseline.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "utils" / "DefaultS23Profile.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "ui" / "IdentifierRegistry.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "ui" / "AndroidVersionTable.java",

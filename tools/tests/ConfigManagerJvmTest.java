@@ -43,6 +43,14 @@ public final class ConfigManagerJvmTest {
                 ConfigManagerJvmTest::testRemotePreferencesStateRoundTrip);
         run("unreadable config stays passthrough and is not replaced",
                 ConfigManagerJvmTest::testUnreadableConfigStaysPassthrough);
+        run("read failure cannot overwrite file or remote preferences",
+                ConfigManagerJvmTest::testReadFailureCannotOverwriteOrPublish);
+        run("remote legacy config normalizes after a file read failure",
+                ConfigManagerJvmTest::testRemoteRecoveryAfterFileFailure);
+        run("same build ID with different incremental does not use baseline metadata",
+                ConfigManagerJvmTest::testSameBuildIdDifferentIncremental);
+        run("invalid persisted metadata resolves defensively as passthrough",
+                ConfigManagerJvmTest::testInvalidPersistedMetadata);
 
         System.out.println("Result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -190,6 +198,11 @@ public final class ConfigManagerJvmTest {
                 "different Pixel build gets no baseline kernel");
         require("absent".equals(v11.get("_profile.state.ro.build.version.sdk_full")),
                 "Android 15 sdk_full is absent, not Pixel 36.1");
+        ProfileSnapshot v11Snapshot = ProfileSnapshot.fromPersistedMap(v11);
+        assertEquals("AP4A", v11Snapshot.resolve("build.id.prefix"),
+                "v1.1 uses its own build prefix");
+        assertEquals("15", v11Snapshot.resolve("ro.build.version.release_or_preview_display"),
+                "v1.1 preview display release stays 15");
         System.out.println("PASS: real v1.1/v1.2/v1.3 fixtures have no S23 residue");
     }
 
@@ -210,12 +223,11 @@ public final class ConfigManagerJvmTest {
 
     private static void testEmptyConfigProducesS23Snapshot() throws Exception {
         ProfileSnapshot expected = defaultS23Snapshot();
-        Map<String, String> result = LegacyProfileSupport.normalizeLegacy(
-                new HashMap<>(), expected, embeddedDefaults());
-        ProfileSnapshot actual = ProfileSnapshot.fromPersistedMap(result);
+        ConfigManager.reload();
+        ProfileSnapshot actual = ConfigManager.currentProfile();
         require(actual.toPersistedMap().equals(expected.toPersistedMap()),
-                "empty installation must equal the S23 default snapshot");
-        System.out.println("PASS: empty config produces S23 snapshot");
+                "ConfigManager empty-load snapshot must equal the real S23 preset");
+        System.out.println("PASS: ConfigManager empty load produces S23 snapshot");
     }
 
     private static void testRemotePreferencesStateRoundTrip() throws Exception {
@@ -259,6 +271,93 @@ public final class ConfigManagerJvmTest {
             flag.setBoolean(null, false);
         }
         System.out.println("PASS: unreadable config stays passthrough");
+    }
+
+    private static void testReadFailureCannotOverwriteOrPublish() throws Exception {
+        java.nio.file.Path target = Files.createTempFile("device-profile-read-failure", ".conf");
+        byte[] original = "sentinel=true\n".getBytes("UTF-8");
+        Files.write(target, original);
+        InMemorySharedPreferences remote = new InMemorySharedPreferences();
+        remote.edit().putString("sentinel", "keep").commit();
+        Field flag = ConfigManager.class.getDeclaredField("configReadFailed");
+        flag.setAccessible(true);
+        flag.setBoolean(null, true);
+        XposedServiceBridge.setRemotePreferencesForTest(remote);
+        try {
+            setConfig(new HashMap<>());
+            ConfigManager.saveConfig(target.toFile());
+            require(java.util.Arrays.equals(original, Files.readAllBytes(target)),
+                    "saveConfig must not replace an unreadable source");
+            require(!ConfigManager.publishToRemotePreferences(),
+                    "publish must refuse a read-failed config");
+            require("keep".equals(remote.getString("sentinel", null)),
+                    "remote sentinel must survive");
+        } finally {
+            flag.setBoolean(null, false);
+            XposedServiceBridge.setRemotePreferencesForTest(null);
+            Files.deleteIfExists(target);
+        }
+        System.out.println("PASS: read failure cannot overwrite file or remote preferences");
+    }
+
+    private static void testRemoteRecoveryAfterFileFailure() throws Exception {
+        InMemorySharedPreferences remote = new InMemorySharedPreferences();
+        Map<String, String> raw = readFixture("custom-partial.conf");
+        for (Map.Entry<String, String> entry : raw.entrySet()) {
+            remote.edit().putString(entry.getKey(), entry.getValue()).commit();
+        }
+        Field flag = ConfigManager.class.getDeclaredField("configReadFailed");
+        flag.setAccessible(true);
+        flag.setBoolean(null, true);
+        XposedServiceBridge.setRemotePreferencesForTest(remote);
+        try {
+            setConfig(new HashMap<>());
+            require(ConfigManager.loadFromRemotePreferences(), "valid remote source loads");
+            require(!ConfigManager.isConfigReadFailed(),
+                    "valid remote source clears prior file failure");
+            require("Custom Phone".equals(ConfigManager.currentProfile()
+                            .resolve("ro.product.model")),
+                    "remote custom profile normalized after file failure");
+        } finally {
+            flag.setBoolean(null, false);
+            XposedServiceBridge.setRemotePreferencesForTest(null);
+        }
+        System.out.println("PASS: remote legacy config recovers after file failure");
+    }
+
+    private static void testSameBuildIdDifferentIncremental() throws Exception {
+        Map<String, String> raw = readFixture("pixel-v1.1.conf");
+        raw.put("ro.build.id", "BP4A.251205.006");
+        raw.put("ro.build.version.incremental", "custom-incremental");
+        raw.remove("ro.build.date");
+        raw.remove("ro.build.date.utc");
+        Map<String, String> result = LegacyProfileSupport.normalizeLegacy(
+                raw, defaultS23Snapshot(), embeddedDefaults());
+        require(!result.containsKey("ro.build.date.utc"),
+                "same ID with different incremental gets no baseline date");
+        System.out.println("PASS: build identity requires ID and incremental");
+    }
+
+    private static void testInvalidPersistedMetadata() throws Exception {
+        Map<String, String> raw = new HashMap<>();
+        raw.put("ro.product.model", "Custom Phone");
+        raw.put("_profile.state.ro.product.model", "exact");
+        raw.put("ro.build.version.sdk", "35");
+        raw.put("_profile.state.ro.build.version.sdk", "derived:not_a_rule");
+        setConfig(raw);
+        ProfileSnapshot snapshot = ConfigManager.currentProfile();
+        require("Custom Phone".equals(snapshot.resolve("ro.product.model")),
+                "valid exact values survive invalid metadata elsewhere");
+        require(ConfigManager.getProfileState("ro.build.version.sdk").kind()
+                        == PropertyState.Kind.PASSTHROUGH,
+                "unknown derived algorithm becomes passthrough");
+
+        raw.clear();
+        raw.put("_profile.state.ro.product.model", "unknown-state");
+        setConfig(raw);
+        require(ConfigManager.currentProfile().profileKeys().isEmpty(),
+                "unknown state falls back without crash");
+        System.out.println("PASS: invalid persisted metadata resolves defensively");
     }
 
     private static Map<String, String> normalizeFixture(String name) throws Exception {

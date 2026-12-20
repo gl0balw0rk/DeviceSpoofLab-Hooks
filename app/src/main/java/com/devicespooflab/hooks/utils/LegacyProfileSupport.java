@@ -52,18 +52,22 @@ public final class LegacyProfileSupport {
         Map<String, String> profileValues;
         if (isLegacyPixel(migrated)) {
             profileValues = LegacyPixelBaseline.create();
-            boolean usesBaselineBuild = profileValues.get("ro.build.id").equals(
-                    migrated.get("ro.build.id"));
+            boolean usesBaselineBuild = usesBaselineBuild(profileValues, migrated);
             if (!usesBaselineBuild) {
                 for (String key : new String[]{"ro.build.date", "ro.build.date.utc",
                         "ro.vendor.build.date.utc", "ro.build.host", "ro.build.user",
                         "ro.build.version.sdk_full", "ro.build.version.base_os",
+                        "ro.build.version.release_or_preview_display", "build.id.prefix",
                         "gsm.version.baseband", "ro.bootloader", "bootloader.prefix",
                         "kernel.osrelease", "kernel.version"}) {
                     if (!raw.containsKey(key)) profileValues.put(key, "");
                 }
             }
             profileValues.putAll(migrated);
+            if (!usesBaselineBuild && !raw.containsKey("ro.build.version.release_or_preview_display")) {
+                profileValues.put("ro.build.version.release_or_preview_display",
+                        migrated.getOrDefault("ro.build.version.release", ""));
+            }
         } else {
             profileValues = new HashMap<>(migrated);
         }
@@ -97,10 +101,7 @@ public final class LegacyProfileSupport {
     static Map<String, String> getLegacyDefaultUpdates(Map<String, String> raw) {
         Map<String, String> defaults = LegacyPixelBaseline.create();
         Map<String, String> out = new HashMap<>();
-        String baselineBuildId = defaults.get("ro.build.id");
-        String currentBuildId = raw.getOrDefault("ro.build.id", "");
-        boolean usesBaselineBuild = baselineBuildId.equals(currentBuildId)
-                || "BP4A.250605.009".equals(currentBuildId);
+        boolean usesBaselineBuild = usesBaselineBuild(defaults, raw);
 
         String userAgent = raw.getOrDefault("webview.user_agent", "");
         if ((LEGACY_USER_AGENT_HEAD + "15" + LEGACY_USER_AGENT_TAIL).equals(userAgent)
@@ -270,6 +271,17 @@ public final class LegacyProfileSupport {
         return false;
     }
 
+    private static boolean usesBaselineBuild(Map<String, String> defaults,
+                                             Map<String, String> values) {
+        String id = values.getOrDefault("ro.build.id", "");
+        String incremental = values.getOrDefault("ro.build.version.incremental", "");
+        boolean currentDefault = defaults.get("ro.build.id").equals(id)
+                && defaults.get("ro.build.version.incremental").equals(incremental);
+        boolean invalidV12Default = "BP4A.250605.009".equals(id)
+                && "12621605".equals(incremental);
+        return currentDefault || invalidV12Default;
+    }
+
     private static boolean isLegacyPixel(Map<String, String> values) {
         return "cheetah".equals(values.get("ro.product.device"))
                 && "Pixel 7 Pro".equals(values.get("ro.product.model"));
@@ -287,7 +299,7 @@ public final class LegacyProfileSupport {
         try {
             return Integer.parseInt(values.getOrDefault("ro.build.version.sdk", "").trim());
         } catch (NumberFormatException error) {
-            return 35;
+            return 36;
         }
     }
 

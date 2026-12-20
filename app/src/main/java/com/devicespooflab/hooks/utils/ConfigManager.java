@@ -2,7 +2,6 @@ package com.devicespooflab.hooks.utils;
 
 import com.devicespooflab.hooks.profile.ProfileSnapshot;
 import com.devicespooflab.hooks.profile.PropertyState;
-import com.devicespooflab.hooks.ui.DeviceProfile;
 import com.devicespooflab.hooks.ui.IdentifierRegistry;
 
 import java.io.BufferedReader;
@@ -15,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -71,6 +71,7 @@ public class ConfigManager {
         // Application.attach hook has already pulled from RemotePreferences.
         if (allProperties != null) return;
         Map<String, String> loaded = readXSharedPreferences();
+        if (loaded != null && !loaded.isEmpty()) configReadFailed = false;
         if (loaded == null || loaded.isEmpty()) {
             loaded = readConfigFile();
         }
@@ -150,6 +151,7 @@ public class ConfigManager {
         try {
             Map<String, ?> raw = prefs.getAll();
             if (raw == null || raw.isEmpty()) return false;
+            configReadFailed = false;
             Map<String, String> result = new HashMap<>(raw.size());
             for (Map.Entry<String, ?> e : raw.entrySet()) {
                 if (e.getKey() == null) continue;
@@ -170,6 +172,7 @@ public class ConfigManager {
     }
 
     public static synchronized boolean publishToRemotePreferences() {
+        if (configReadFailed) return false;
         android.content.SharedPreferences prefs =
                 XposedServiceBridge.getRemotePreferences("config");
         if (prefs == null) return false;
@@ -319,26 +322,30 @@ public class ConfigManager {
     }
 
     private static ProfileSnapshot getDefaultProfileSnapshot() {
-        Map<String, String> defaults = getEmbeddedDefaults();
-        DeviceProfile profile = DeviceProfile.fromProperties(defaults);
-        Map<String, String> expanded = profile.toProperties();
-        for (Map.Entry<String, String> entry : defaults.entrySet()) {
-            String key = entry.getKey();
-            if (LegacyProfileSupport.isModuleSettingKey(key)) continue;
-            String value = entry.getValue();
-            if (!expanded.containsKey(key) || !expanded.get(key).equals(value)) {
-                profile.props.put(key, value);
-            }
-        }
-        return profile.toSnapshot();
+        return DefaultS23Profile.create().toSnapshot();
     }
 
-    public static ProfileSnapshot currentProfile() {
+    public static synchronized ProfileSnapshot currentProfile() {
         if (allProperties == null) init();
         ProfileSnapshot snapshot = profileSnapshot;
         if (snapshot != null) return snapshot;
         try {
             snapshot = ProfileSnapshot.fromPersistedMap(allProperties);
+            Map<String, PropertyState> states = new LinkedHashMap<>(snapshot.states());
+            boolean changed = false;
+            for (Map.Entry<String, PropertyState> entry : snapshot.states().entrySet()) {
+                if (entry.getValue().kind() != PropertyState.Kind.DERIVED) continue;
+                try {
+                    snapshot.resolve(entry.getKey());
+                } catch (RuntimeException error) {
+                    states.put(entry.getKey(), PropertyState.passthrough());
+                    changed = true;
+                }
+            }
+            if (changed) {
+                snapshot = new ProfileSnapshot(snapshot.values(), states,
+                        snapshot.partitionPolicies());
+            }
         } catch (RuntimeException error) {
             android.util.Log.w("DeviceSpoofLab",
                     "Invalid profile state; using passthrough: " + error.getMessage());
@@ -1803,6 +1810,10 @@ public class ConfigManager {
     }
 
     public static synchronized void saveConfig(File target) throws IOException {
+        if (configReadFailed) {
+            android.util.Log.w("DeviceSpoofLab", "Refusing to overwrite an unreadable config");
+            return;
+        }
         if (allProperties == null) init();
         File parent = target.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
@@ -1824,6 +1835,7 @@ public class ConfigManager {
 
     public static synchronized void reload() {
         Map<String, String> loaded = readXSharedPreferences();
+        if (loaded != null && !loaded.isEmpty()) configReadFailed = false;
         if (loaded == null || loaded.isEmpty()) {
             loaded = readConfigFile();
         }

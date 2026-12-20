@@ -749,6 +749,7 @@ public class MainActivity extends AppCompatActivity {
     // Publishes the in-memory config to RemotePreferences when the writable
     // binder is bound; a no-op otherwise. Always invoked on persistExecutor.
     private void publishIfWritable() {
+        if (ConfigManager.isConfigReadFailed()) return;
         if (XposedServiceBridge.isServiceWritable()) {
             ConfigManager.publishToRemotePreferences();
         }
@@ -770,6 +771,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void populateMissingValues() {
+        if (ConfigManager.isConfigReadFailed()) return;
         boolean dirty = false;
         for (IdentifierRegistry.Definition d : IdentifierRegistry.all()) {
             String value = ConfigManager.getIdentifierValue(d.id);
