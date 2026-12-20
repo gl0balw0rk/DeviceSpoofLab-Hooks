@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import json
+import os
 import subprocess
 import tempfile
 import urllib.request
@@ -14,6 +15,7 @@ TEST_SOURCE = ROOT / "tools" / "tests" / "ConfigManagerJvmTest.java"
 SNAPSHOT_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileSnapshotJvmTest.java"
 DEVICE_PRESETS_TEST_SOURCE = ROOT / "tools" / "tests" / "DevicePresetsJvmTest.java"
 TRANSITION_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileTransitionJvmTest.java"
+RUNTIME_TEST_SOURCE = ROOT / "tools" / "tests" / "RuntimeHooksJvmTest.java"
 ORG_JSON_VERSION = "20250517"
 ORG_JSON_URL = (
     "https://repo1.maven.org/maven2/org/json/json/"
@@ -46,6 +48,16 @@ PRODUCTION_SOURCES = [
     / "profile" / "ProfileDerivations.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "profile" / "ProfileSnapshotValidator.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "HardwareHooks.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "DisplayHooks.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "BatteryHooks.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "StorageHooks.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "WebViewHooks.java",
 ]
 
 STUBS = {
@@ -56,18 +68,101 @@ STUBS = {
             public static int w(String tag, String message) { return 0; }
         }
     """,
-    "android/content/Context.java": """
-        package android.content;
-        public abstract class Context {
-            public android.content.res.AssetManager getAssets() { return null; }
+    "android/app/ActivityManager.java": """
+        package android.app;
+        public class ActivityManager {
+            public static class MemoryInfo {
+                public long totalMem;
+                public long availMem;
+                public MemoryInfo() {}
+            }
         }
     """,
-    "android/content/res/AssetManager.java": """
-        package android.content.res;
-        public class AssetManager {
-            public java.io.InputStream open(String name) throws java.io.IOException {
-                throw new java.io.IOException("test stub");
+    "android/graphics/Point.java": """
+        package android.graphics;
+        public class Point {
+            public int x;
+            public int y;
+            public Point() {}
+        }
+    """,
+    "android/graphics/Rect.java": """
+        package android.graphics;
+        public class Rect {
+            public int left;
+            public int top;
+            public int right;
+            public int bottom;
+            public Rect(int left, int top, int right, int bottom) {
+                this.left = left;
+                this.top = top;
+                this.right = right;
+                this.bottom = bottom;
             }
+        }
+    """,
+    "android/util/DisplayMetrics.java": """
+        package android.util;
+        public class DisplayMetrics {
+            public int widthPixels;
+            public int heightPixels;
+            public int densityDpi;
+            public float density;
+            public float scaledDensity;
+            public float xdpi;
+            public float ydpi;
+        }
+    """,
+    "android/os/BatteryManager.java": """
+        package android.os;
+        public class BatteryManager {
+            public static final int BATTERY_PROPERTY_CHARGE_COUNTER = 2;
+            public static final int BATTERY_PROPERTY_ENERGY_COUNTER = 6;
+        }
+    """,
+    "com/devicespooflab/hooks/hooks/LocaleHooks.java": """
+        package com.devicespooflab.hooks.hooks;
+        public final class LocaleHooks {
+            public static String getSpoofedTimeZoneId() { return null; }
+        }
+    """,
+    "de/robv/android/xposed/XC_MethodHook.java": """
+        package de.robv.android.xposed;
+        public class XC_MethodHook {
+            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {}
+            protected void afterHookedMethod(MethodHookParam param) throws Throwable {}
+            public static class MethodHookParam {
+                public Object[] args;
+                public Object thisObject;
+                private Object result;
+                private Throwable throwable;
+                public void setResult(Object value) { result = value; }
+                public Object getResult() { return result; }
+                public boolean hasThrowable() { return throwable != null; }
+            }
+        }
+    """,
+    "de/robv/android/xposed/callbacks/XC_LoadPackage.java": """
+        package de.robv.android.xposed.callbacks;
+        public final class XC_LoadPackage {
+            public static class LoadPackageParam {
+                public ClassLoader classLoader;
+            }
+        }
+    """,
+    "de/robv/android/xposed/XposedHelpers.java": """
+        package de.robv.android.xposed;
+        public final class XposedHelpers {
+            public static void findAndHookMethod(Class<?> clazz, String name, Object... args) {}
+            public static void findAndHookConstructor(Class<?> clazz, Object... args) {}
+            public static Class<?> findClassIfExists(String name, ClassLoader loader) { return null; }
+            public static Class<?> findClass(String name, ClassLoader loader) { return null; }
+            public static Object callStaticMethod(Class<?> clazz, String name, Object... args) {
+                return null;
+            }
+            public static Object getStaticObjectField(Class<?> clazz, String name) { return null; }
+            public static void setAdditionalInstanceField(Object object, String key, Object value) {}
+            public static Object getAdditionalInstanceField(Object object, String key) { return null; }
         }
     """,
     "android/content/SharedPreferences.java": """
@@ -92,7 +187,12 @@ STUBS = {
     """,
     "de/robv/android/xposed/XposedBridge.java": """
         package de.robv.android.xposed;
-        public final class XposedBridge {}
+        public final class XposedBridge {
+            public static void log(String message) {}
+            public static void hookMethod(java.lang.reflect.Method method, XC_MethodHook hook) {}
+            public static void hookAllConstructors(Class<?> clazz, XC_MethodHook hook) {}
+            public static void hookAllMethods(Class<?> clazz, String name, XC_MethodHook hook) {}
+        }
     """,
     "com/devicespooflab/hooks/utils/XposedServiceBridge.java": """
         package com.devicespooflab.hooks.utils;
@@ -203,6 +303,15 @@ def download_org_json(temporary):
     return jar_path
 
 
+def find_android_jar():
+    sdk = Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Android" / "Sdk")))
+    for version in ("36", "35", "34"):
+        candidate = sdk / "platforms" / ("android-" + version) / "android.jar"
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("Android android.jar not found; set ANDROID_HOME")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="device-spoof-jvm-tests-") as directory:
         temporary = Path(directory)
@@ -215,6 +324,7 @@ def main():
 
         preset_test = write_preset_expansion_test(temporary)
         org_json = download_org_json(temporary)
+        android_jar = find_android_jar()
         classes = temporary / "classes"
         classes.mkdir()
         compile_command = [
@@ -223,15 +333,15 @@ def main():
             "8",
             "-Xlint:-options",
             "-cp",
-            str(org_json),
+            str(org_json) + ":" + str(android_jar),
             "-d",
             str(classes),
             *(str(source) for source in PRODUCTION_SOURCES + stub_sources
               + [TEST_SOURCE, SNAPSHOT_TEST_SOURCE, DEVICE_PRESETS_TEST_SOURCE,
-                 TRANSITION_TEST_SOURCE, preset_test]),
+                 TRANSITION_TEST_SOURCE, RUNTIME_TEST_SOURCE, preset_test]),
         ]
         subprocess.run(compile_command, cwd=ROOT, check=True)
-        runtime_classpath = str(classes) + ":" + str(org_json)
+        runtime_classpath = str(classes) + ":" + str(org_json) + ":" + str(android_jar)
         result = subprocess.run(
             ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ConfigManagerJvmTest"],
             cwd=ROOT,
@@ -252,6 +362,12 @@ def main():
             raise SystemExit(result.returncode)
         result = subprocess.run(
             ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ProfileTransitionJvmTest"],
+            cwd=ROOT,
+        )
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        result = subprocess.run(
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.RuntimeHooksJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:

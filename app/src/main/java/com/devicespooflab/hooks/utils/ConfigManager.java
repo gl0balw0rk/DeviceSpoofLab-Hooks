@@ -1581,20 +1581,21 @@ public class ConfigManager {
         return cachedEid;
     }
 
-    public static int getScreenWidth() {
-        return propIntDef("screen.width", 1440);
+    public static Integer getScreenWidth() {
+        return getProfileInt("screen.width");
     }
 
-    public static int getScreenHeight() {
-        return propIntDef("screen.height", 3120);
+    public static Integer getScreenHeight() {
+        return getProfileInt("screen.height");
     }
 
-    public static int getScreenDensity() {
-        return propIntDef("screen.density", 560);
+    public static Integer getScreenDensity() {
+        return getProfileInt("screen.density");
     }
 
-    public static int getCpuCoreCount() {
-        return propIntDef("hardware.cpu.cores", propIntDef("cpuinfo.cores", 8));
+    public static Integer getCpuCoreCount() {
+        Integer cores = getProfileInt("hardware.cpu.cores");
+        return cores != null ? cores : getProfileInt("cpuinfo.cores");
     }
 
     public static String getCpuInfoBogoMips() {
@@ -1638,21 +1639,19 @@ public class ConfigManager {
         return propStringDef("cpuinfo.revision", "0001");
     }
 
-    public static long getMemoryTotalKb() {
-        return propLongDef("memory.total_kb", 12L * 1024L * 1024L);
+    public static Long getMemoryTotalKb() {
+        return getProfileLong("memory.total_kb");
     }
 
-    public static long getMemoryAvailableKb() {
-        return propLongDef("memory.available_kb",
-                Math.max(0L, getMemoryTotalKb() - (2L * 1024L * 1024L)));
+    public static Long getMemoryAvailableKb() {
+        return getProfileLong("memory.available_kb");
     }
 
-    public static long getMemoryTotalBytes() {
-        String bytes = getConfigValue("memory.total_bytes");
-        if (bytes != null && !bytes.isEmpty()) {
-            try { return Long.parseLong(bytes); } catch (NumberFormatException ignored) {}
-        }
-        return getMemoryTotalKb() * 1024L;
+    public static Long getMemoryTotalBytes() {
+        Long bytes = getProfileLong("memory.total_bytes");
+        if (bytes != null) return bytes;
+        Long totalKb = getMemoryTotalKb();
+        return totalKb == null ? null : totalKb * 1024L;
     }
 
     // 0 = passthrough: the heap limit the app really runs with.
@@ -1668,24 +1667,24 @@ public class ConfigManager {
         return propIntDef("native_heap.scale", 4);
     }
 
-    public static long getBatteryCapacityUah() {
-        return propLongDef("battery.capacity_uah", 5050000L);
+    public static Long getBatteryCapacityUah() {
+        return getProfileLong("battery.capacity_uah");
     }
 
-    public static long getBatteryChargeCounterUah() {
-        return propLongDef("battery.charge_counter_uah", 3800000L);
+    public static Long getBatteryChargeCounterUah() {
+        return getProfileLong("battery.charge_counter_uah");
     }
 
-    public static long getBatteryEnergyCounterNwh() {
-        return propLongDef("battery.energy_counter_nwh", 14250000000L);
+    public static Long getBatteryEnergyCounterNwh() {
+        return getProfileLong("battery.energy_counter_nwh");
     }
 
-    public static long getStorageTotalBytes() {
-        return propLongDef("storage.total_bytes", 137438953472L);
+    public static Long getStorageTotalBytes() {
+        return getProfileLong("storage.total_bytes");
     }
 
-    public static long getStorageAvailableBytes() {
-        return propLongDef("storage.available_bytes", 84296499200L);
+    public static Long getStorageAvailableBytes() {
+        return getProfileLong("storage.available_bytes");
     }
 
     // Placeholder strings that were the defaults before 1.3: no real kernel.

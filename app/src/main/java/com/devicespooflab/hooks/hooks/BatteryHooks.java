@@ -9,7 +9,7 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-// Live charge level is passthrough; only the design counters are overridden.
+// Live charge level is passthrough; only configured design counters are overridden.
 public class BatteryHooks {
 
     private static final String TAG = "DeviceSpoofLab-Battery";
@@ -22,9 +22,10 @@ public class BatteryHooks {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             int id = (int) param.args[0];
-                            if (id == BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) {
-                                long capUah = ConfigManager.getBatteryChargeCounterUah();
-                                param.setResult((int) Math.min(Integer.MAX_VALUE, capUah));
+                            Long value = overrideFor(id);
+                            if (id == BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER
+                                    && value != null) {
+                                param.setResult((int) Math.min(Integer.MAX_VALUE, value));
                             }
                         }
                     });
@@ -37,14 +38,21 @@ public class BatteryHooks {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             int id = (int) param.args[0];
-                            if (id == BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) {
-                                param.setResult(ConfigManager.getBatteryChargeCounterUah());
-                            } else if (id == BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER) {
-                                param.setResult(ConfigManager.getBatteryEnergyCounterNwh());
-                            }
+                            Long value = overrideFor(id);
+                            if (value != null) param.setResult(value);
                         }
                     });
         } catch (Throwable t) { logFail("getLongProperty", t); }
+    }
+
+    private static Long overrideFor(int id) {
+        if (id == BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) {
+            return ConfigManager.getBatteryChargeCounterUah();
+        }
+        if (id == BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER) {
+            return ConfigManager.getBatteryEnergyCounterNwh();
+        }
+        return null;
     }
 
     private static void logFail(String what, Throwable t) {
