@@ -11,7 +11,9 @@ import com.devicespooflab.hooks.utils.XposedServiceBridge;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
@@ -21,12 +23,28 @@ public final class ConfigManagerJvmTest {
     private static int failed;
 
     public static void main(String[] args) {
+        if (args.length == 1 && "--write-default-config".equals(args[0])) {
+            try {
+                byte[] generated = ConfigManager.getDefaultConfigText().getBytes(StandardCharsets.UTF_8);
+                Files.write(Paths.get("device_profile.conf"), generated);
+                System.out.println("Wrote device_profile.conf from getDefaultConfigText()");
+                return;
+            } catch (Exception error) {
+                throw new AssertionError("cannot generate default config", error);
+            }
+        }
         run("built-in default is Galaxy S23 Ultra on Android 15",
                 ConfigManagerJvmTest::testBuiltInDefaultIsGalaxyS23Ultra);
         run("built-in default uses verified Galaxy S23 Ultra CPU data",
                 ConfigManagerJvmTest::testBuiltInDefaultUsesS23CpuData);
+        run("default leaves unknown runtime counters passthrough",
+                ConfigManagerJvmTest::testDefaultLeavesUnknownRuntimeCountersPassthrough);
         run("reference config matches every built-in default",
                 ConfigManagerJvmTest::testReferenceConfigMatchesBuiltInDefaults);
+        run("reference config and empty install normalize identically",
+                ConfigManagerJvmTest::testReferenceAndEmptyInstallNormalizeIdentically);
+        run("default and custom config text use accurate labels",
+                ConfigManagerJvmTest::testDefaultAndCustomConfigTextLabels);
         run("Android version fallback selects SDK 35",
                 ConfigManagerJvmTest::testAndroidVersionFallbackIsSdk35);
         run("invalid configured SDK falls back to 35",
@@ -98,7 +116,91 @@ public final class ConfigManagerJvmTest {
                 "S23 has no board-level cpuinfo Revision line");
     }
 
+    private static void testDefaultLeavesUnknownRuntimeCountersPassthrough() throws Exception {
+        ProfileSnapshot snapshot = defaultS23Snapshot();
+        String[] keys = {
+                "memory.total_kb", "memory.available_kb",
+                "battery.capacity_uah", "battery.charge_counter_uah",
+                "battery.energy_counter_nwh", "storage.total_bytes",
+                "storage.available_bytes",
+        };
+        setConfig(snapshot.toPersistedMap());
+        Map<String, String> defaults = embeddedDefaults();
+        for (String key : keys) {
+            PropertyState state = snapshot.states().get(key);
+            require(state != null && state.kind() == PropertyState.Kind.PASSTHROUGH,
+                    "default counter is not explicit passthrough: " + key);
+            require(!snapshot.resolvedValues().containsKey(key),
+                    "default counter has a fabricated value: " + key);
+            assertEquals(null, ConfigManager.getProfileLong(key),
+                    "default numeric counter resolves through profile state");
+            assertEquals("", defaults.get(key), "embedded default leaves counter unresolved");
+        }
+        System.out.println("PASS: default memory, battery and storage counters are passthrough");
+    }
+
+    private static void testReferenceAndEmptyInstallNormalizeIdentically() throws Exception {
+        Map<String, String> empty = LegacyProfileSupport.normalizeLegacy(
+                new HashMap<>(), defaultS23Snapshot(), embeddedDefaults());
+        Map<String, String> referenceRaw = readFlatConfig(Paths.get("device_profile.conf"));
+        Map<String, String> fromReference = LegacyProfileSupport.normalizeLegacy(
+                referenceRaw, defaultS23Snapshot(), embeddedDefaults());
+
+        require(empty.equals(fromReference),
+                "empty install and normalized reference differ: empty-only="
+                        + mapDifference(fromReference, empty) + "; reference-only="
+                        + mapDifference(empty, fromReference));
+        require("green".equals(empty.get("ro.boot.verifiedbootstate")),
+                "empty install lost the S23 verified boot state");
+        require("0".equals(empty.get("ro.debuggable")),
+                "empty install lost the S23 debuggable state");
+        require("arm64-v8a".equals(empty.get("ro.product.cpu.abi")),
+                "empty install lost the S23 primary ABI");
+        ProfileSnapshot emptyProfile = ProfileSnapshot.fromPersistedMap(empty);
+        ProfileSnapshot referenceProfile = ProfileSnapshot.fromPersistedMap(fromReference);
+        require(emptyProfile.states().equals(referenceProfile.states())
+                        && emptyProfile.resolvedValues().equals(referenceProfile.resolvedValues()),
+                "empty install and reference effective states/values differ");
+        System.out.println("PASS: empty install and reference share the canonical default");
+    }
+
+    private static void testDefaultAndCustomConfigTextLabels() throws Exception {
+        String defaultText = ConfigManager.getDefaultConfigText();
+        require(defaultText.startsWith("# DeviceSpoofLab-Hooks Config\n"
+                        + "# Default profile: Samsung Galaxy S23 Ultra (SM-S918B, Android 15)\n"),
+                "default text does not identify the S23 default accurately");
+
+        Path directory = Files.createTempDirectory("device-profile-custom-label");
+        Path target = directory.resolve("custom.conf");
+        try {
+            Map<String, String> custom = new HashMap<>();
+            custom.put("_profile.schema", "1");
+            custom.put("ro.product.model", "Custom Phone");
+            custom.put("_profile.state.ro.product.model", "exact");
+            setConfig(custom);
+            ConfigManager.saveConfig(target.toFile());
+            String saved = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+            require(saved.startsWith("# DeviceSpoofLab-Hooks Config\n"
+                            + "# User-selected or custom profile\n"),
+                    "custom save does not use the neutral heading");
+            require(!saved.contains("Default profile: Samsung Galaxy S23 Ultra"),
+                    "custom save claims to be the S23 default");
+        } finally {
+            Files.deleteIfExists(target);
+            Files.deleteIfExists(directory);
+        }
+        System.out.println("PASS: default and custom config labels");
+    }
+
     private static void testReferenceConfigMatchesBuiltInDefaults() throws Exception {
+        byte[] generated = ConfigManager.getDefaultConfigText().getBytes(StandardCharsets.UTF_8);
+        byte[] referenceBytes = Files.readAllBytes(Paths.get("device_profile.conf"));
+        require(java.util.Arrays.equals(generated, referenceBytes),
+                "reference config is not byte-identical to getDefaultConfigText()");
+        require(generated.length >= 2 && generated[generated.length - 1] == '\n'
+                        && generated[generated.length - 2] != '\n',
+                "default config must have exactly one final newline");
+
         Map<String, String> reference = new HashMap<>();
         for (String line : Files.readAllLines(Paths.get("device_profile.conf"))) {
             String trimmed = line.trim();
@@ -110,8 +212,10 @@ public final class ConfigManagerJvmTest {
             }
         }
 
+        Map<String, String> defaults = LegacyProfileSupport.normalizeLegacy(
+                new HashMap<>(), defaultS23Snapshot(), embeddedDefaults());
         StringBuilder differences = new StringBuilder();
-        for (Map.Entry<String, String> entry : embeddedDefaults().entrySet()) {
+        for (Map.Entry<String, String> entry : defaults.entrySet()) {
             String key = entry.getKey();
             if (!reference.containsKey(key)) {
                 differences.append("missing ").append(key).append("; ");
@@ -120,9 +224,13 @@ public final class ConfigManagerJvmTest {
                         .append("> but was <").append(reference.get(key)).append(">; ");
             }
         }
+        for (String key : reference.keySet()) {
+            if (!defaults.containsKey(key)) differences.append("extra ").append(key).append("; ");
+        }
         if (differences.length() > 0) {
             throw new AssertionError("reference config differences: " + differences);
         }
+        System.out.println("PASS: reference config bytes and both key directions");
     }
 
     private static void testAndroidVersionFallbackIsSdk35() {
@@ -363,6 +471,37 @@ public final class ConfigManagerJvmTest {
     private static Map<String, String> normalizeFixture(String name) throws Exception {
         return LegacyProfileSupport.normalizeLegacy(
                 readFixture(name), defaultS23Snapshot(), embeddedDefaults());
+    }
+
+    private static String mapDifference(Map<String, String> actual,
+                                        Map<String, String> expected) {
+        StringBuilder out = new StringBuilder();
+        int count = 0;
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            String key = entry.getKey();
+            if (actual.containsKey(key) && entry.getValue().equals(actual.get(key))) continue;
+            if (count++ == 500) {
+                out.append("...");
+                break;
+            }
+            out.append('\n').append(key).append(" <expected=").append(entry.getValue())
+                    .append(", actual=").append(actual.get(key)).append(">");
+        }
+        return out.toString();
+    }
+
+    private static Map<String, String> readFlatConfig(Path path) throws Exception {
+        Map<String, String> values = new HashMap<>();
+        for (String line : Files.readAllLines(path)) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int separator = trimmed.indexOf('=');
+            if (separator > 0) {
+                values.put(trimmed.substring(0, separator).trim(),
+                        trimmed.substring(separator + 1).trim());
+            }
+        }
+        return values;
     }
 
     private static Map<String, String> readFixture(String name) throws Exception {

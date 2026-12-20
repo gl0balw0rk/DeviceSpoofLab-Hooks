@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
@@ -14,9 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST_SOURCE = ROOT / "tools" / "tests" / "ConfigManagerJvmTest.java"
 SNAPSHOT_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileSnapshotJvmTest.java"
 DEVICE_PRESETS_TEST_SOURCE = ROOT / "tools" / "tests" / "DevicePresetsJvmTest.java"
+CATALOG_METADATA_TEST_SOURCE = ROOT / "tools" / "tests" / "CatalogMetadataJvmTest.java"
 TRANSITION_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileTransitionJvmTest.java"
 RUNTIME_TEST_SOURCE = ROOT / "tools" / "tests" / "RuntimeHooksJvmTest.java"
 NATIVE_STATE_TEST_SOURCE = ROOT / "tools" / "tests" / "NativeStateJvmTest.java"
+STATE_AWARE_HOOKS_TEST_SOURCE = ROOT / "tools" / "tests" / "StateAwareHooksJvmTest.java"
 ORG_JSON_VERSION = "20250517"
 ORG_JSON_URL = (
     "https://repo1.maven.org/maven2/org/json/json/"
@@ -49,6 +52,10 @@ PRODUCTION_SOURCES = [
     / "profile" / "ProfileDerivations.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "profile" / "ProfileSnapshotValidator.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "SystemPropertiesHooks.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "hooks" / "BuildHooks.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "hooks" / "HardwareHooks.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
@@ -121,6 +128,16 @@ STUBS = {
             public static final int BATTERY_PROPERTY_ENERGY_COUNTER = 6;
         }
     """,
+    "android/os/SystemProperties.java": """
+        package android.os;
+        public final class SystemProperties {
+            public static String get(String key) { return ""; }
+            public static String get(String key, String def) { return def; }
+            public static int getInt(String key, int def) { return def; }
+            public static long getLong(String key, long def) { return def; }
+            public static boolean getBoolean(String key, boolean def) { return def; }
+        }
+    """,
     "com/devicespooflab/hooks/hooks/LocaleHooks.java": """
         package com.devicespooflab.hooks.hooks;
         public final class LocaleHooks {
@@ -153,17 +170,30 @@ STUBS = {
     """,
     "de/robv/android/xposed/XposedHelpers.java": """
         package de.robv.android.xposed;
+        import java.lang.reflect.Field;
+        import java.lang.reflect.Method;
         import java.util.HashMap;
         import java.util.Map;
         public final class XposedHelpers {
             private static final Map<String, XC_MethodHook> HOOKS = new HashMap<>();
+            private static String hookKey(Class<?> clazz, String name, Class<?>[] types) {
+                StringBuilder key = new StringBuilder(clazz.getName()).append('.').append(name);
+                for (Class<?> type : types) key.append('|').append(type.getName());
+                return key.toString();
+            }
             public static void findAndHookMethod(Class<?> clazz, String name, Object... args) {
-                HOOKS.put(clazz.getName() + "." + name, args[args.length - 1] instanceof XC_MethodHook
-                        ? (XC_MethodHook) args[args.length - 1] : null);
+                Class<?>[] types = new Class<?>[Math.max(0, args.length - 1)];
+                for (int i = 0; i < types.length; i++) types[i] = (Class<?>) args[i];
+                XC_MethodHook hook = args[args.length - 1] instanceof XC_MethodHook
+                        ? (XC_MethodHook) args[args.length - 1] : null;
+                HOOKS.put(clazz.getName() + "." + name, hook);
+                HOOKS.put(hookKey(clazz, name, types), hook);
             }
             public static void findAndHookConstructor(Class<?> clazz, Object... args) {}
             public static Class<?> findClassIfExists(String name, ClassLoader loader) {
-                if ("android.view.WindowMetrics".equals(name)) {
+                if ("android.view.WindowMetrics".equals(name)
+                        || "android.os.SystemProperties".equals(name)
+                        || name.startsWith("android.os.Build")) {
                     try { return Class.forName(name); } catch (ClassNotFoundException error) { return null; }
                 }
                 return null;
@@ -172,11 +202,28 @@ STUBS = {
             public static Object callStaticMethod(Class<?> clazz, String name, Object... args) {
                 return null;
             }
+            public static Object callMethod(Object object, String name, Object... args) {
+                try {
+                    Method method = object.getClass().getMethod(name);
+                    method.setAccessible(true);
+                    return method.invoke(object);
+                } catch (ReflectiveOperationException error) {
+                    throw new RuntimeException(error);
+                }
+            }
+            public static Field findField(Class<?> clazz, String name) {
+                try { return clazz.getField(name); }
+                catch (NoSuchFieldException error) { throw new NoSuchFieldError(name); }
+            }
             public static Object getStaticObjectField(Class<?> clazz, String name) { return null; }
             public static void setAdditionalInstanceField(Object object, String key, Object value) {}
             public static Object getAdditionalInstanceField(Object object, String key) { return null; }
             public static XC_MethodHook getHookForTest(Class<?> clazz, String name) {
                 return HOOKS.get(clazz.getName() + "." + name);
+            }
+            public static XC_MethodHook getHookForTest(Class<?> clazz, String name,
+                                                        Class<?>... parameterTypes) {
+                return HOOKS.get(hookKey(clazz, name, parameterTypes));
             }
             public static void clearHooksForTest() { HOOKS.clear(); }
         }
@@ -354,13 +401,21 @@ def main():
             str(classes),
             *(str(source) for source in PRODUCTION_SOURCES + stub_sources
               + [TEST_SOURCE, SNAPSHOT_TEST_SOURCE, DEVICE_PRESETS_TEST_SOURCE,
-                 TRANSITION_TEST_SOURCE, RUNTIME_TEST_SOURCE, NATIVE_STATE_TEST_SOURCE,
-                 preset_test]),
+                 CATALOG_METADATA_TEST_SOURCE, TRANSITION_TEST_SOURCE,
+                 RUNTIME_TEST_SOURCE, STATE_AWARE_HOOKS_TEST_SOURCE,
+                 NATIVE_STATE_TEST_SOURCE, preset_test]),
         ]
         subprocess.run(compile_command, cwd=ROOT, check=True)
         runtime_classpath = str(classes) + ":" + str(org_json) + ":" + str(android_jar)
+        if sys.argv[1:] == ["--write-default-config"]:
+            result = subprocess.run(
+                ["java", "-cp", runtime_classpath,
+                 "com.devicespooflab.hooks.ConfigManagerJvmTest", "--write-default-config"],
+                cwd=ROOT,
+            )
+            raise SystemExit(result.returncode)
         result = subprocess.run(
-            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ConfigManagerJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.CatalogMetadataJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
@@ -378,6 +433,12 @@ def main():
         if result.returncode != 0:
             raise SystemExit(result.returncode)
         result = subprocess.run(
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.StateAwareHooksJvmTest"],
+            cwd=ROOT,
+        )
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        result = subprocess.run(
             ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ProfileTransitionJvmTest"],
             cwd=ROOT,
         )
@@ -385,6 +446,12 @@ def main():
             raise SystemExit(result.returncode)
         result = subprocess.run(
             ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.RuntimeHooksJvmTest"],
+            cwd=ROOT,
+        )
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        result = subprocess.run(
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ConfigManagerJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:

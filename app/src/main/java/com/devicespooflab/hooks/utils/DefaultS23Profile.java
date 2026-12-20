@@ -1,8 +1,9 @@
 package com.devicespooflab.hooks.utils;
 
+import com.devicespooflab.hooks.profile.PropertyState;
 import com.devicespooflab.hooks.ui.DeviceProfile;
 
-// Canonical SM-S918B preset, kept in sync with device_presets.json by tests.
+// Generated from the canonical SM-S918B entry in device_presets.json.
 final class DefaultS23Profile {
     static DeviceProfile create() {
         DeviceProfile profile = new DeviceProfile();
@@ -68,6 +69,72 @@ final class DefaultS23Profile {
         profile.props.put("ro.product.cpu.abilist", "arm64-v8a,armeabi-v7a,armeabi");
         profile.props.put("ro.product.cpu.abilist64", "arm64-v8a");
         profile.props.put("ro.product.cpu.abilist32", "armeabi-v7a,armeabi");
+        profile.props.put("cpuinfo.bogomips", "38.40");
+        profile.props.put("cpuinfo.features", "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp flagm2 frint i8mm bf16 bti");
+        profile.props.put("cpuinfo.implementer", "0x41");
+        profile.props.put("cpuinfo.architecture", "8");
+        profile.props.put("cpuinfo.variants", "0x1,0x1,0x1,0x1,0x1,0x2,0x2,0x1");
+        profile.props.put("cpuinfo.parts", "0xd46,0xd46,0xd46,0xd4d,0xd4d,0xd47,0xd47,0xd4e");
+        profile.props.put("cpuinfo.revisions", "1,1,1,0,0,0,0,0");
+        profile.props.put("ro.build.version.codename", "REL");
+        profile.props.put("ro.build.type", "user");
+        profile.props.put("ro.build.tags", "release-keys");
+        profile.props.put("ro.product.build.type", "user");
+        profile.props.put("ro.product.build.tags", "release-keys");
+        profile.props.put("ro.debuggable", "0");
+        profile.props.put("ro.secure", "1");
+        profile.props.put("ro.adb.secure", "1");
+        profile.props.put("ro.build.selinux", "1");
+        profile.props.put("ro.boot.verifiedbootstate", "green");
+        profile.props.put("ro.boot.flash.locked", "1");
+        profile.props.put("ro.boot.vbmeta.device_state", "locked");
+        profile.props.put("ro.boot.warranty_bit", "0");
+        profile.props.put("sys.oem_unlock_allowed", "0");
+        profile.props.put("ro.boot.veritymode", "enforcing");
+        profile.props.put("ro.crypto.state", "encrypted");
+        profile.props.put("ro.kernel.qemu", "0");
+        profile.props.put("ro.boot.qemu", "0");
+        profile.props.put("ro.boot.qemu.camera_hq_edge_processing", "0");
+        profile.props.put("ro.boot.qemu.camera_protocol_ver", "0");
+        profile.props.put("ro.boot.qemu.cpuvulkan.version", "0");
+        profile.props.put("ro.boot.qemu.gltransport.drawFlushInterval", "0");
+        profile.props.put("ro.boot.qemu.hwcodec.avcdec", "0");
+        profile.props.put("ro.boot.qemu.hwcodec.hevcdec", "0");
+        profile.props.put("ro.boot.qemu.hwcodec.vpxdec", "0");
+        profile.props.put("ro.boot.qemu.settings.system.screen_off_timeout", "0");
+        profile.props.put("ro.boot.qemu.virtiowifi", "0");
+        profile.props.put("ro.boot.qemu.vsync", "0");
+        profile.props.put("ro.boot.mode", "normal");
+        profile.props.put("ro.product.cpu.abi", "arm64-v8a");
+        profile.props.put("ro.arch", "arm64");
+        profile.props.put("ro.treble.enabled", "true");
+        profile.props.put("cpuinfo.cores", "8");
+        profile.props.put("native_heap.scale", "4");
+        profile.props.put("persist.sys.usb.config", "none");
+        profile.props.put("kernel.hostname", "localhost");
+        profile.stateOverrides.put("memory.total_kb", PropertyState.passthrough());
+        profile.stateOverrides.put("memory.available_kb", PropertyState.passthrough());
+        profile.stateOverrides.put("battery.capacity_uah", PropertyState.passthrough());
+        profile.stateOverrides.put("battery.charge_counter_uah", PropertyState.passthrough());
+        profile.stateOverrides.put("battery.energy_counter_nwh", PropertyState.passthrough());
+        profile.stateOverrides.put("storage.total_bytes", PropertyState.passthrough());
+        profile.stateOverrides.put("storage.available_bytes", PropertyState.passthrough());
+        profile.stateOverrides.put("kernel.version", PropertyState.passthrough());
+        profile.stateOverrides.put("gsm.version.baseband", PropertyState.absent());
+        profile.stateOverrides.put("ro.boot.qemu.avd_name", PropertyState.passthrough());
+        profile.stateOverrides.put("ro.boot.qemu.gltransport.name", PropertyState.passthrough());
+        profile.stateOverrides.put("ro.boot.hardware.gltransport", PropertyState.passthrough());
+        profile.stateOverrides.put("memory.class_mb", PropertyState.passthrough());
+        profile.stateOverrides.put("memory.large_class_mb", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heapsize", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heapgrowthlimit", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heapmaxfree", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heapminfree", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heapstartsize", PropertyState.passthrough());
+        profile.stateOverrides.put("dalvik.vm.heaptargetutilization", PropertyState.passthrough());
+        profile.stateOverrides.put("cpuinfo.hardware", PropertyState.passthrough());
+        profile.stateOverrides.put("cpuinfo.revision", PropertyState.passthrough());
+        profile.partitionPolicies.put("odm_dlkm", PropertyState.Kind.PASSTHROUGH);
         return profile;
     }
 

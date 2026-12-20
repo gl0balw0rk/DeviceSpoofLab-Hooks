@@ -18,6 +18,42 @@ processes.
 
 "Spoof screen size" is off by default because a spoofed screen size and density can break app layouts.
 
+## Built-in device presets
+
+The bundled catalog contains 19 production device profiles, all using Android 15
+/ SDK 35. The default for new installations and resets is the Samsung Galaxy S23
+Ultra (SM-S918B). This Android 15-only scope applies to the bundled presets, not
+to the host phone requirement or the existing manual Android version selector.
+
+Build IDs, fingerprints, partition overrides and advanced hardware values are
+recorded with their sources in [docs/device-profiles.md](docs/device-profiles.md).
+Fields without sufficient evidence remain `passthrough` or `absent` according to
+their runtime contract instead of being inferred from marketing specifications.
+The saved configuration retains these decisions through `_profile.state.*` and
+`_profile.partition.*` entries. Downgrading to an app version without support for
+those entries is not guaranteed.
+
+Validate the catalog and run the structural, JVM and host-native regression
+suites with:
+
+```sh
+python3 tools/validate_device_presets.py
+python3 -m unittest discover -s tools/tests -v
+python3 tools/run_config_manager_tests.py
+python3 tools/run_native_state_tests.py
+```
+
+The JVM runner downloads `org.json:json:20250517` only into its temporary test
+classpath; it is not an APK dependency. After changing the embedded default,
+regenerate the reference configuration through the real JVM writer with:
+
+```sh
+python3 tools/run_config_manager_tests.py --write-default-config
+```
+
+These tests do not replace an on-device LSPosed/Vector verification of the
+installed module and hooked target apps.
+
 ## Troubleshooting
 
 If the target app isn't seeing the spoofed values:

@@ -1,5 +1,6 @@
 package com.devicespooflab.hooks.hooks;
 
+import com.devicespooflab.hooks.profile.PropertyState;
 import com.devicespooflab.hooks.utils.ConfigManager;
 
 import java.lang.reflect.Field;
@@ -88,7 +89,7 @@ public class BuildHooks {
         setStringField(buildClass, "SERIAL", ConfigManager.getSerial());
         setStringField(buildClass, "SKU", prop("ro.boot.hardware.sku", "unknown"));
         setStringField(buildClass, "SOC_MANUFACTURER", prop("ro.soc.manufacturer", ConfigManager.getBuildManufacturer()));
-        setStringField(buildClass, "SOC_MODEL", prop("ro.soc.model", "gs201"));
+        setStringField(buildClass, "SOC_MODEL", prop("ro.soc.model", "unknown"));
         // Android 17. Without a chip in the profile they read like a device
         // that declares none.
         setStringField(buildClass, "STRONGBOX_MANUFACTURER", prop("ro.strongbox.manufacturer", "unsupported"));
@@ -314,6 +315,9 @@ public class BuildHooks {
                             try {
                                 param.setResult(Long.parseLong(spoofedValue));
                             } catch (NumberFormatException ignored) {
+                                // Empty/invalid numeric values, including an
+                                // absent property, use the caller's default.
+                                param.setResult(param.args[1]);
                             }
                         }
                     });
@@ -382,7 +386,20 @@ public class BuildHooks {
             return ConfigManager.getBuildFingerprint();
         }
 
-        String value = ConfigManager.getSystemProperty("ro." + partitionName + ".build.fingerprint", null);
+        String key = "ro." + partitionName + ".build.fingerprint";
+        PropertyState state = ConfigManager.getExplicitProfileState(key);
+        String value = ConfigManager.getSystemProperty(key, null);
+        if (state != null) {
+            if (state.kind() == PropertyState.Kind.PASSTHROUGH || value == null) {
+                // Passthrough, a disabled toggle or failed resolution all leave
+                // the original result untouched.
+                return null;
+            }
+            // Build.Partition uses Build.getString(), whose unset/empty contract
+            // is "unknown" rather than another partition's fingerprint.
+            return value.isEmpty() ? "unknown" : value;
+        }
+        // Only unclassified legacy keys may use the historical main fallback.
         return value != null ? value : ConfigManager.getBuildFingerprint();
     }
 
@@ -475,7 +492,15 @@ public class BuildHooks {
     }
 
     private static String prop(String key, String defaultValue) {
+        PropertyState state = ConfigManager.getExplicitProfileState(key);
         String value = ConfigManager.getSystemProperty(key, null);
+        if (state != null) {
+            if (state.kind() == PropertyState.Kind.PASSTHROUGH) return null;
+            if (state.kind() == PropertyState.Kind.EXACT
+                    || state.kind() == PropertyState.Kind.DERIVED) {
+                return value;
+            }
+        }
         return (value == null || value.isEmpty()) ? defaultValue : value;
     }
 

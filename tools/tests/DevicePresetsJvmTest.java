@@ -12,6 +12,7 @@ public final class DevicePresetsJvmTest {
         rejectMalformedJson();
         rejectInvalidStateWithContext();
         rejectMetadataErrorsWithProfileIndex();
+        rejectEffectiveVersionOverrides();
         System.out.println("PASS: real DevicePresets org.json parser tests");
     }
 
@@ -96,6 +97,26 @@ public final class DevicePresetsJvmTest {
             }
         }
         System.out.println("PASS: metadata errors include profile index and key");
+    }
+
+    private static void rejectEffectiveVersionOverrides() {
+        String valid = validProfileJson();
+        String invalidSdk = valid.substring(0, valid.length() - 1)
+                + ",\"props\":{\"ro.build.version.sdk\":\"36\"}}";
+        String invalidRelease = valid.substring(0, valid.length() - 1)
+                + ",\"props\":{\"ro.build.version.release\":\"14\"}}";
+        String[] documents = {"[" + invalidSdk + "]", "[" + invalidRelease + "]"};
+        String[] expectedKeys = {"ro.build.version.sdk", "ro.build.version.release"};
+        for (int i = 0; i < documents.length; i++) {
+            try {
+                DevicePresets.parse(documents[i]);
+                throw new AssertionError("effective version override accepted: " + expectedKeys[i]);
+            } catch (JSONException error) {
+                require(error.getMessage().contains(expectedKeys[i]),
+                        "effective version error names its key: " + error.getMessage());
+            }
+        }
+        System.out.println("PASS: effective SDK and release overrides rejected");
     }
 
     private static String validProfileJson() {

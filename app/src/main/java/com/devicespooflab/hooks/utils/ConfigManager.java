@@ -362,6 +362,13 @@ public class ConfigManager {
         return state == null ? PropertyState.passthrough() : state;
     }
 
+    // Null means the key has no explicit profile ownership and may use the
+    // historical compatibility path. This is intentionally different from an
+    // explicit PASSTHROUGH decision.
+    public static PropertyState getExplicitProfileState(String key) {
+        return currentProfile().states().get(key);
+    }
+
     public static String getProfileValue(String key) {
         try {
             return currentProfile().resolve(key);
@@ -593,7 +600,7 @@ public class ConfigManager {
         defaults.put("bluetooth.mac", "");
         defaults.put("bluetooth.name", "");
 
-        defaults.put("battery.capacity_uah", "5000000");
+        defaults.put("battery.capacity_uah", "");
         defaults.put("battery.charge_counter_uah", "");
         defaults.put("battery.energy_counter_nwh", "");
 
@@ -663,15 +670,19 @@ public class ConfigManager {
     }
 
     public static String getDefaultConfigText() {
-        return formatConfigText(getEmbeddedDefaults());
+        // Serialize the same canonical map used by an actual empty load, not a
+        // second raw-default representation with different profile ownership.
+        Map<String, String> defaults = LegacyProfileSupport.normalizeLegacy(
+                Collections.emptyMap(), getDefaultProfileSnapshot(), getEmbeddedDefaults());
+        return formatConfigText(defaults,
+                "Default profile: Samsung Galaxy S23 Ultra (SM-S918B, Android 15)");
     }
 
-    private static String formatConfigText(Map<String, String> defaults) {
+    private static String formatConfigText(Map<String, String> defaults, String description) {
         StringBuilder sb = new StringBuilder(12000);
         Set<String> emitted = new LinkedHashSet<>();
 
-        sb.append("# DeviceSpoofLab-Hooks Auto-Generated Config\n");
-        sb.append("# Default profile: Samsung Galaxy S23 Ultra (SM-S918B, Android 15)\n");
+        sb.append("# DeviceSpoofLab-Hooks Config\n# ").append(description).append('\n');
         sb.append("# Edit values here to spoof a different Android device profile.\n");
         sb.append("# Blank identifier fields are generated or derived at runtime.\n\n");
 
@@ -804,6 +815,10 @@ public class ConfigManager {
                     remaining.toArray(new String[0]));
         }
 
+        while (sb.length() > 1 && sb.charAt(sb.length() - 1) == '\n'
+                && sb.charAt(sb.length() - 2) == '\n') {
+            sb.setLength(sb.length() - 1);
+        }
         return sb.toString();
     }
 
@@ -865,13 +880,29 @@ public class ConfigManager {
         if (key == null || isInternalKey(key)) {
             return defaultValue;
         }
-        String identifier = IdentifierRegistry.identifierForKey(key);
-        if (identifier != null && !isIdentifierEnabled(identifier)) {
+        if (!isPropertyEnabled(key) || isSuppressedKey(key)) {
             return defaultValue;
         }
-        if (isSuppressedKey(key)) {
-            return defaultValue;
+
+        PropertyState profileState = currentProfile().states().get(key);
+        if (profileState != null) {
+            if (profileState.kind() == PropertyState.Kind.PASSTHROUGH) {
+                return defaultValue;
+            }
+            if (profileState.kind() == PropertyState.Kind.ABSENT) {
+                // SystemProperties exposes a missing property as empty; typed
+                // overloads then apply the caller's default in their callbacks.
+                return "";
+            }
+            String profileValue = getProfileValue(key);
+            if (profileValue == null) return defaultValue;
+            if ("ro.build.version.sdk_full".equals(key)) {
+                return limitSdkFull(profileValue);
+            }
+            // Exact-empty and derived values are both authoritative here.
+            return profileValue;
         }
+
         String value = getConfigValue(key);
 
         if ("ro.serialno".equals(key) || "ro.boot.serialno".equals(key)) {
@@ -1378,7 +1409,9 @@ public class ConfigManager {
         Set<String> out = new HashSet<>();
         ProfileSnapshot profile = currentProfile();
         for (Map.Entry<String, PropertyState> entry : profile.states().entrySet()) {
-            if (entry.getValue().kind() == PropertyState.Kind.ABSENT) {
+            if (entry.getValue().kind() == PropertyState.Kind.ABSENT
+                    && isPropertyEnabled(entry.getKey())
+                    && !isSuppressedKey(entry.getKey())) {
                 out.add(entry.getKey());
             }
         }
@@ -1392,6 +1425,12 @@ public class ConfigManager {
 
     public static synchronized String getBuildFingerprint() {
         if (!isIdentifierEnabled("build_fingerprint")) return null;
+        PropertyState state = currentProfile().states().get("ro.build.fingerprint");
+        if (state != null) {
+            if (state.kind() == PropertyState.Kind.PASSTHROUGH) return null;
+            if (state.kind() == PropertyState.Kind.ABSENT) return "";
+            return getProfileValue("ro.build.fingerprint");
+        }
         String fingerprint = getConfigValue("ro.build.fingerprint");
         if (fingerprint != null && !fingerprint.isEmpty()) {
             return fingerprint;
@@ -1917,7 +1956,7 @@ public class ConfigManager {
         File parent = target.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         File tmp = new File(parent, target.getName() + ".tmp");
-        String text = formatConfigText(allProperties);
+        String text = formatConfigText(allProperties, "User-selected or custom profile");
         try (FileOutputStream fos = new FileOutputStream(tmp)) {
             fos.write(text.getBytes());
             fos.flush();
