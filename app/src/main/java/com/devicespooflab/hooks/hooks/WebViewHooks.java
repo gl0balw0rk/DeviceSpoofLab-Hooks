@@ -808,6 +808,12 @@ public class WebViewHooks {
         String language = ConfigManager.getLocaleLanguage();
         String country = ConfigManager.getLocaleCountry();
         String tag = country.isEmpty() ? language : language + "-" + country;
+        Integer cores = ConfigManager.getCpuCoreCount();
+        Integer screenWidth = ConfigManager.getScreenWidth();
+        Integer screenHeight = ConfigManager.getScreenHeight();
+        Integer density = ConfigManager.getScreenDensity();
+        boolean spoofDisplay = ConfigManager.isDisplaySpoofEnabled()
+                && isPositive(screenWidth) && isPositive(screenHeight) && isPositive(density);
         String guard = reinjected
                 ? "if (window[\"" + LEGACY_MARKER + "\"]) return;\n"
                 + "  Object.defineProperty(window, \"" + LEGACY_MARKER + "\", {value:true});"
@@ -820,22 +826,25 @@ public class WebViewHooks {
                         Boolean.toString(ConfigManager.isIdentifierEnabled("fingerprint_seed")))
                 .replace("__DS_GPU_VENDOR__", esc(ConfigManager.getGpuVendor()))
                 .replace("__DS_GPU_RENDERER__", esc(ConfigManager.getGpuRenderer()))
-                .replace("__DS_CORES__", Integer.toString(ConfigManager.getCpuCoreCount()))
+                .replace("__DS_CORES__", cores == null ? "0" : Integer.toString(cores))
                 .replace("__DS_MEMORY__", deviceMemoryGb(ConfigManager.getMemoryTotalBytes()))
                 .replace("__DS_UACH_MODEL__", nativeHints ? "" : esc(ConfigManager.getBuildModel()))
                 .replace("__DS_UACH_PLATFORM_VERSION__", esc(platformVersion(release)))
-                .replace("__DS_SCREEN_W__", Integer.toString(ConfigManager.getScreenWidth()))
-                .replace("__DS_SCREEN_H__", Integer.toString(ConfigManager.getScreenHeight()))
-                .replace("__DS_DPR__",
-                        Float.toString(ConfigManager.getScreenDensity() / 160.0f))
-                .replace("__DS_SPOOF_SCREEN__",
-                        Boolean.toString(ConfigManager.isDisplaySpoofEnabled()))
+                .replace("__DS_SCREEN_W__", screenWidth == null ? "0" : Integer.toString(screenWidth))
+                .replace("__DS_SCREEN_H__", screenHeight == null ? "0" : Integer.toString(screenHeight))
+                .replace("__DS_DPR__", density == null ? "0" : Float.toString(density / 160.0f))
+                .replace("__DS_SPOOF_SCREEN__", Boolean.toString(spoofDisplay))
                 .replace("__DS_LANGUAGE__", esc(tag));
     }
 
     // navigator.deviceMemory the way Chromium buckets it: RAM rounded to the
     // nearest power of two, between 0.25 and 8 GB.
-    private static String deviceMemoryGb(long totalBytes) {
+    private static boolean isPositive(Integer value) {
+        return value != null && value > 0;
+    }
+
+    private static String deviceMemoryGb(Long totalBytes) {
+        if (totalBytes == null) return "null";
         long mb = totalBytes / (1024L * 1024L);
         if (mb <= 0) return "0";
         long lower = Long.highestOneBit(mb);
@@ -1039,7 +1048,7 @@ public class WebViewHooks {
             "    try {\n" +
             "      var nav = w.navigator, navProto = w.Navigator.prototype;\n" +
             "      if (CORES > 0 && nav.hardwareConcurrency !== CORES) patchGetter(navProto, 'hardwareConcurrency', constant(CORES));\n" +
-            "      if (MEMORY > 0 && nav.deviceMemory !== undefined && nav.deviceMemory !== MEMORY) patchGetter(navProto, 'deviceMemory', constant(MEMORY));\n" +
+            "      if (MEMORY !== null && nav.deviceMemory !== undefined && nav.deviceMemory !== MEMORY) patchGetter(navProto, 'deviceMemory', constant(MEMORY));\n" +
             "      // The WebView takes its languages from the app's locale, which is\n" +
             "      // already spoofed; this only covers a WebView that didn't follow.\n" +
             "      if (LANGUAGE && nav.language !== LANGUAGE) {\n" +

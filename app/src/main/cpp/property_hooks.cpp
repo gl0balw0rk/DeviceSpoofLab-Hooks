@@ -69,6 +69,10 @@ const prop_info* MakeSynthetic(const char* name) {
 }
 
 int my_sp_get(const char* name, char* value) {
+    if (ClassifyProperty(name) == PropertyPresence::ABSENT) {
+        if (value != nullptr) value[0] = '\0';
+        return 0;
+    }
     std::string spoofed;
     if (LookupProperty(name, spoofed)) {
         size_t n = spoofed.size();
@@ -85,11 +89,13 @@ int my_sp_get(const char* name, char* value) {
 
 const prop_info* my_sp_find(const char* name) {
     if (name != nullptr) {
-        std::string spoofed;
-        if (LookupProperty(name, spoofed)) {
-            // An empty value stands for a property the device doesn't have.
-            if (spoofed.empty()) return nullptr;
-            return MakeSynthetic(name);
+        switch (ClassifyProperty(name)) {
+            case PropertyPresence::ABSENT:
+                return nullptr;
+            case PropertyPresence::VALUE:
+                return MakeSynthetic(name);
+            case PropertyPresence::PASSTHROUGH:
+                break;
         }
     }
     if (orig_sp_find) return orig_sp_find(name);
@@ -122,6 +128,10 @@ int my_sp_read(const prop_info* pi, char* name, char* value) {
         rc = orig_sp_read(pi, name, value);
     }
     if (name != nullptr && value != nullptr) {
+        if (ClassifyProperty(name) == PropertyPresence::ABSENT) {
+            value[0] = '\0';
+            return 0;
+        }
         std::string spoofed;
         if (LookupProperty(name, spoofed)) {
             size_t vlen = spoofed.size();
@@ -147,6 +157,7 @@ void CbTrampoline(void* cookie, const char* name, const char* value,
     auto* w = reinterpret_cast<CbWrapper*>(cookie);
     const char* effective_name = (w->synth_name != nullptr) ? w->synth_name : name;
 
+    if (ClassifyProperty(effective_name) == PropertyPresence::ABSENT) return;
     std::string spoofed;
     if (LookupProperty(effective_name, spoofed)) {
         w->orig(w->orig_cookie, effective_name, spoofed.c_str(), serial);

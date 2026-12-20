@@ -1,9 +1,13 @@
 package com.devicespooflab.hooks.ui;
 
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
+import com.devicespooflab.hooks.profile.PropertyState;
 import com.devicespooflab.hooks.utils.ConfigManager;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class AndroidVersionTable {
 
@@ -41,7 +45,7 @@ public final class AndroidVersionTable {
             new Entry(37, "17", "Android 17 (SDK 37)", "CP3A.260905.009", "2026-09-05"),
     };
 
-    public static final int DEFAULT_INDEX = 10;
+    public static final int DEFAULT_INDEX = 9;
 
     // Every partition fingerprint the config carries; all must agree.
     static final String[] FINGERPRINT_KEYS = {
@@ -51,6 +55,7 @@ public final class AndroidVersionTable {
             "ro.system_ext.build.fingerprint",
             "ro.vendor.build.fingerprint",
             "ro.odm.build.fingerprint",
+            "ro.odm_dlkm.build.fingerprint",
             "ro.bootimage.build.fingerprint",
             "ro.system_dlkm.build.fingerprint",
             "ro.vendor_dlkm.build.fingerprint",
@@ -80,6 +85,111 @@ public final class AndroidVersionTable {
             if (ENTRIES[i].sdk == sdk) return i;
         }
         return DEFAULT_INDEX;
+    }
+
+    public static ProfileSnapshot withAndroidVersion(ProfileSnapshot current, Entry entry) {
+        Map<String, String> values = new LinkedHashMap<>(current.values());
+        Map<String, PropertyState> states = new LinkedHashMap<>(current.states());
+
+        putExact(values, states, "ro.build.version.release", entry.release);
+        putExact(values, states, "ro.build.version.release_or_codename", entry.release);
+        putExact(values, states, "ro.build.version.release_or_preview_display", entry.release);
+        putExact(values, states, "ro.build.version.sdk", Integer.toString(entry.sdk));
+        putExact(values, states, "ro.product.build.version.release", entry.release);
+        putExact(values, states, "ro.product.build.version.release_or_codename", entry.release);
+        putExact(values, states, "ro.product.build.version.sdk", Integer.toString(entry.sdk));
+        putExact(values, states, "ro.build.id", entry.buildId);
+        putExact(values, states, "ro.build.display.id", entry.buildId);
+        putExact(values, states, "ro.product.build.id", entry.buildId);
+        putExact(values, states, "ro.build.version.security_patch", entry.securityPatch);
+        putDerived(values, states, "build.id.prefix", "build_id_prefix");
+
+        if (entry.sdk < 36) {
+            putAbsent(values, states, "ro.build.version.sdk_full");
+        } else {
+            String currentFull = current.resolve("ro.build.version.sdk_full");
+            PropertyState fullState = states.get("ro.build.version.sdk_full");
+            boolean exactMinorForSameMajor = fullState != null
+                    && fullState.kind() == PropertyState.Kind.EXACT
+                    && currentFull != null && currentFull.startsWith(entry.sdk + ".");
+            if (!exactMinorForSameMajor) {
+                putDerived(values, states, "ro.build.version.sdk_full", "sdk_full");
+            }
+        }
+
+        if (current.isMainFingerprintCanonical()) {
+            putDerived(values, states, "ro.build.fingerprint", "main_fingerprint");
+        }
+
+        PropertyState descriptionState = states.get("ro.build.description");
+        if (descriptionState != null
+                && descriptionState.kind() == PropertyState.Kind.EXACT) {
+            String description = current.resolve("ro.build.description");
+            String oldRelease = current.resolve("ro.build.version.release");
+            String oldBuildId = current.resolve("ro.build.id");
+            if (description != null && !description.isEmpty()) {
+                if (hasToken(description, oldRelease) && hasToken(description, oldBuildId)) {
+                    String updated = replaceToken(description, oldRelease, entry.release);
+                    updated = replaceToken(updated, oldBuildId, entry.buildId);
+                    putExact(values, states, "ro.build.description", updated);
+                } else {
+                    // Do not let an exact description advertise the old build
+                    // when its OEM format cannot be updated unambiguously.
+                    putPassthrough(values, states, "ro.build.description");
+                }
+            }
+        }
+
+        for (String key : new String[]{"ro.build.date", "ro.build.date.utc",
+                "ro.vendor.build.date.utc", "ro.odm.build.date.utc",
+                "ro.system.build.date.utc", "ro.product.build.date.utc",
+                "ro.system_ext.build.date.utc", "ro.bootimage.build.date.utc",
+                "ro.vendor_dlkm.build.date.utc", "ro.odm_dlkm.build.date.utc",
+                "ro.system_dlkm.build.date.utc", "ro.build.host", "ro.build.user"}) {
+            PropertyState previous = states.get(key);
+            if (previous != null && previous.kind() != PropertyState.Kind.ABSENT) {
+                putPassthrough(values, states, key);
+            }
+        }
+        return new ProfileSnapshot(values, states, current.partitionPolicies());
+    }
+
+    private static boolean hasToken(String text, String token) {
+        if (text == null || token == null || token.isEmpty()) return false;
+        return Pattern.compile("(?<!\\S)" + Pattern.quote(token) + "(?!\\S)")
+                .matcher(text).find();
+    }
+
+    private static String replaceToken(String text, String oldToken, String newToken) {
+        return Pattern.compile("(?<!\\S)" + Pattern.quote(oldToken) + "(?!\\S)")
+                .matcher(text)
+                .replaceAll(Matcher.quoteReplacement(newToken));
+    }
+
+    private static void putExact(Map<String, String> values,
+                                 Map<String, PropertyState> states,
+                                 String key, String value) {
+        values.put(key, value);
+        states.put(key, PropertyState.exact());
+    }
+
+    private static void putDerived(Map<String, String> values,
+                                   Map<String, PropertyState> states,
+                                   String key, String algorithm) {
+        values.remove(key);
+        states.put(key, PropertyState.derived(algorithm));
+    }
+
+    private static void putPassthrough(Map<String, String> values,
+                                       Map<String, PropertyState> states, String key) {
+        values.remove(key);
+        states.put(key, PropertyState.passthrough());
+    }
+
+    private static void putAbsent(Map<String, String> values,
+                                  Map<String, PropertyState> states, String key) {
+        values.remove(key);
+        states.put(key, PropertyState.absent());
     }
 
     // Moves the build to the entry's AOSP base build and patch. The device

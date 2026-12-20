@@ -45,7 +45,8 @@ public class HardwareHooks {
                 new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        param.setResult(ConfigManager.getCpuCoreCount());
+                        Integer cores = ConfigManager.getCpuCoreCount();
+                        if (cores != null && cores > 0) param.setResult(cores);
                     }
                 });
         } catch (Exception e) {
@@ -72,21 +73,10 @@ public class HardwareHooks {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         ActivityManager.MemoryInfo memInfo = (ActivityManager.MemoryInfo) param.args[0];
-                        if (memInfo != null) {
-                            long originalTotal = memInfo.totalMem;
-                            long configuredTotal = Math.max(0L, ConfigManager.getMemoryTotalBytes());
-                            long configuredAvailable = Math.max(0L, ConfigManager.getMemoryAvailableKb() * 1024L);
-                            memInfo.totalMem = configuredTotal;
-                            if (originalTotal > 0) {
-                                long originalAvailable = Math.max(0L,
-                                        Math.min(originalTotal, memInfo.availMem));
-                                double availableRatio = (double) originalAvailable / originalTotal;
-                                memInfo.availMem = Math.min(configuredTotal,
-                                        (long) (configuredTotal * availableRatio));
-                            } else {
-                                memInfo.availMem = Math.min(configuredTotal, configuredAvailable);
-                            }
-                        }
+                        Long total = ConfigManager.getMemoryTotalBytes();
+                        Long availableKb = ConfigManager.getMemoryAvailableKb();
+                        Long available = availableKb == null ? null : availableKb * 1024L;
+                        applyMemoryInfo(memInfo, total, available);
                     }
                 });
 
@@ -116,6 +106,21 @@ public class HardwareHooks {
 
         } catch (Exception e) {
             XposedBridge.log(TAG + ": Failed to hook ActivityManager memory: " + e.getMessage());
+        }
+    }
+
+    private static void applyMemoryInfo(ActivityManager.MemoryInfo memInfo,
+                                        Long configuredTotalBytes,
+                                        Long configuredAvailableBytes) {
+        if (memInfo == null) return;
+        long originalTotal = memInfo.totalMem;
+        if (configuredTotalBytes != null) {
+            memInfo.totalMem = Math.max(0L, configuredTotalBytes);
+        }
+        if (configuredAvailableBytes != null) {
+            long available = Math.max(0L, configuredAvailableBytes);
+            long limit = memInfo.totalMem > 0 ? memInfo.totalMem : originalTotal;
+            memInfo.availMem = limit > 0 ? Math.min(limit, available) : available;
         }
     }
 

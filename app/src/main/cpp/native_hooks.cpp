@@ -4,11 +4,6 @@
 #include <atomic>
 #include <mutex>
 
-namespace ds {
-std::unordered_map<std::string, std::string> g_props;
-std::unordered_map<std::string, std::string> g_settings;
-}  // namespace ds
-
 namespace {
 
 std::atomic<bool> g_installed{false};
@@ -69,36 +64,31 @@ bool ReadJavaMap(JNIEnv* env, jobject java_map,
     return true;
 }
 
+bool ReadJavaStringArray(JNIEnv* env, jobjectArray java_array,
+                         std::unordered_set<std::string>& out) {
+    if (java_array == nullptr) return false;
+    jsize count = env->GetArrayLength(java_array);
+    for (jsize i = 0; i < count; i++) {
+        jstring value = (jstring)env->GetObjectArrayElement(java_array, i);
+        if (value == nullptr) return false;
+        const char* text = env->GetStringUTFChars(value, nullptr);
+        if (text == nullptr) {
+            env->DeleteLocalRef(value);
+            return false;
+        }
+        out.emplace(text);
+        env->ReleaseStringUTFChars(value, text);
+        env->DeleteLocalRef(value);
+    }
+    return true;
+}
+
 }  // namespace
-
-namespace ds {
-
-bool LookupProperty(const char* name, std::string& out) {
-    if (name == nullptr) return false;
-    auto it = g_props.find(name);
-    if (it == g_props.end()) return false;
-    out = it->second;
-    return true;
-}
-
-bool LookupSetting(const char* name, std::string& out) {
-    if (name == nullptr) return false;
-    auto it = g_settings.find(name);
-    if (it == g_settings.end() || it->second.empty()) return false;
-    out = it->second;
-    return true;
-}
-
-bool IsVerboseLoggingEnabled() {
-    auto it = g_settings.find("debug.verbose");
-    return it != g_settings.end() && it->second == "1";
-}
-
-}  // namespace ds
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_devicespooflab_hooks_NativeHooks_nativeInstall(
-        JNIEnv* env, jclass /*cls*/, jobject java_props, jobject java_settings) {
+        JNIEnv* env, jclass /*cls*/, jobject java_props, jobject java_settings,
+        jobjectArray java_absent) {
     std::lock_guard<std::mutex> lock(g_install_mutex);
     if (g_installed.exchange(true)) {
         DS_LOGI("nativeInstall: already installed; ignoring");
@@ -107,13 +97,19 @@ Java_com_devicespooflab_hooks_NativeHooks_nativeInstall(
 
     std::unordered_map<std::string, std::string> tmp;
     std::unordered_map<std::string, std::string> settings;
-    if (!ReadJavaMap(env, java_props, tmp) || !ReadJavaMap(env, java_settings, settings)) {
-        DS_LOGE("nativeInstall: ReadJavaMap failed");
+    std::unordered_set<std::string> absent;
+    if (!ReadJavaMap(env, java_props, tmp) || !ReadJavaMap(env, java_settings, settings)
+            || !ReadJavaStringArray(env, java_absent, absent)) {
+        // Keep the documented -1 return contract instead of leaking a pending
+        // JNI exception to the Java caller after a failed conversion.
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        DS_LOGE("nativeInstall: failed to read Java state");
         g_installed = false;
         return -1;
     }
     ds::g_props = std::move(tmp);
     ds::g_settings = std::move(settings);
+    ds::g_absent = std::move(absent);
     DS_LOGI("nativeInstall: parsed %zu entries from Java map",
             (size_t)ds::g_props.size());
 

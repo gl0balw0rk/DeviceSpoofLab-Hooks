@@ -16,6 +16,10 @@ local.properties
 .idea/
 *.iml
 
+# Python tooling
+__pycache__/
+*.py[cod]
+
 # OS
 .DS_Store
 Thumbs.db

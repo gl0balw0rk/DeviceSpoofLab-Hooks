@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <android/log.h>
 
 #define DS_LOG_TAG "DeviceSpoofLab-Native"
@@ -13,12 +14,16 @@
 
 namespace ds {
 
-// Populated once from Java; read-only after install. g_props answers property
-// reads (an empty value means "reads as unset"); g_settings holds the native
-// layer's own settings and is never served as a property.
+// Populated once from Java; read-only after install. g_props contains exact or
+// derived values, including exact-empty. g_absent contains properties that must
+// not resolve to the host. Passthrough keys occur in neither collection.
 extern std::unordered_map<std::string, std::string> g_props;
 extern std::unordered_map<std::string, std::string> g_settings;
+extern std::unordered_set<std::string> g_absent;
 
+enum class PropertyPresence { PASSTHROUGH, VALUE, ABSENT };
+
+PropertyPresence ClassifyProperty(const char* name);
 bool LookupProperty(const char* name, std::string& out);
 
 // False when the setting is absent or empty: the real value then stays.

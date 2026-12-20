@@ -66,7 +66,9 @@ public class StorageHooks {
                             if (!(path instanceof String) || !isInternalStorage((String) path)) {
                                 return;
                             }
-                            long value = value(what);
+                            Long configured = value(what);
+                            if (configured == null) return;
+                            long value = configured;
                             if (inBlocks) value /= BLOCK_SIZE;
                             if (asInt) {
                                 param.setResult((int) value);
@@ -88,15 +90,17 @@ public class StorageHooks {
                             if (!(param.getResult() instanceof Long) || (Long) param.getResult() <= 0L) {
                                 return;
                             }
-                            if (isInternalStorage(((File) param.thisObject).getAbsolutePath())) {
-                                param.setResult(value(what));
+                            Long value = value(what);
+                            if (value != null && isInternalStorage(
+                                    ((File) param.thisObject).getAbsolutePath())) {
+                                param.setResult(value);
                             }
                         }
                     });
         } catch (Throwable t) { logFail("File." + method, t); }
     }
 
-    private static long value(int what) {
+    private static Long value(int what) {
         switch (what) {
             case TOTAL:
                 return ConfigManager.getStorageTotalBytes();

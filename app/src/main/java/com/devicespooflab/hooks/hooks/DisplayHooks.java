@@ -66,9 +66,11 @@ public class DisplayHooks {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Point p = (Point) param.args[0];
-                            if (p != null && enabled()) {
-                                p.x = ConfigManager.getScreenWidth();
-                                p.y = ConfigManager.getScreenHeight();
+                            Integer width = ConfigManager.getScreenWidth();
+                            Integer height = ConfigManager.getScreenHeight();
+                            if (p != null && enabled() && hasSize(width, height)) {
+                                p.x = width;
+                                p.y = height;
                             }
                         }
                     });
@@ -81,9 +83,11 @@ public class DisplayHooks {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Point p = (Point) param.args[0];
-                            if (p != null && enabled()) {
-                                p.x = ConfigManager.getScreenWidth();
-                                p.y = ConfigManager.getScreenHeight();
+                            Integer width = ConfigManager.getScreenWidth();
+                            Integer height = ConfigManager.getScreenHeight();
+                            if (p != null && enabled() && hasSize(width, height)) {
+                                p.x = width;
+                                p.y = height;
                             }
                         }
                     });
@@ -94,7 +98,8 @@ public class DisplayHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (enabled()) param.setResult(ConfigManager.getScreenWidth());
+                            Integer width = ConfigManager.getScreenWidth();
+                            if (enabled() && isPositive(width)) param.setResult(width);
                         }
                     });
         } catch (Throwable t) { /* deprecated method may be missing */ }
@@ -104,7 +109,8 @@ public class DisplayHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (enabled()) param.setResult(ConfigManager.getScreenHeight());
+                            Integer height = ConfigManager.getScreenHeight();
+                            if (enabled() && isPositive(height)) param.setResult(height);
                         }
                     });
         } catch (Throwable t) { /* deprecated method may be missing */ }
@@ -122,10 +128,10 @@ public class DisplayHooks {
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (!enabled()) return;
-                            param.setResult(new Rect(0, 0,
-                                    ConfigManager.getScreenWidth(),
-                                    ConfigManager.getScreenHeight()));
+                            Integer width = ConfigManager.getScreenWidth();
+                            Integer height = ConfigManager.getScreenHeight();
+                            if (!enabled() || !hasSize(width, height)) return;
+                            param.setResult(new Rect(0, 0, width, height));
                         }
                     });
         } catch (Throwable t) { logFail("WindowMetrics.getBounds", t); }
@@ -133,22 +139,32 @@ public class DisplayHooks {
 
     private static void applySpoofedMetrics(DisplayMetrics dm) {
         if (dm == null) return;
-        int w = ConfigManager.getScreenWidth();
-        int h = ConfigManager.getScreenHeight();
-        int densityDpi = ConfigManager.getScreenDensity();
+        Integer width = ConfigManager.getScreenWidth();
+        Integer height = ConfigManager.getScreenHeight();
+        Integer densityDpi = ConfigManager.getScreenDensity();
+        if (!isPositive(width) || !isPositive(height) || !isPositive(densityDpi)) return;
+
         float density = densityDpi / 160.0f;
         float fontScale = dm.density > 0.0f ? dm.scaledDensity / dm.density : 1.0f;
         if (fontScale <= 0.0f || Float.isNaN(fontScale) || Float.isInfinite(fontScale)) {
             fontScale = 1.0f;
         }
 
-        dm.widthPixels = w;
-        dm.heightPixels = h;
+        dm.widthPixels = width;
+        dm.heightPixels = height;
         dm.densityDpi = densityDpi;
         dm.density = density;
         dm.scaledDensity = density * fontScale;
         dm.xdpi = densityDpi;
         dm.ydpi = densityDpi;
+    }
+
+    private static boolean hasSize(Integer width, Integer height) {
+        return isPositive(width) && isPositive(height);
+    }
+
+    private static boolean isPositive(Integer value) {
+        return value != null && value > 0;
     }
 
     private static void logFail(String what, Throwable t) {

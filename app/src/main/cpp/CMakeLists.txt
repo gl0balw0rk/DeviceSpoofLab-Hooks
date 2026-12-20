@@ -20,6 +20,7 @@ set_target_properties(lsplt PROPERTIES CXX_STANDARD 20)
 
 add_library(ds_native SHARED
     native_hooks.cpp
+    property_state.cpp
     property_hooks.cpp
     system_hooks.cpp
 )

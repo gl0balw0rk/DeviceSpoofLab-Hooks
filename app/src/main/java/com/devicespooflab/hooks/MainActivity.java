@@ -41,7 +41,6 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -89,7 +88,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String VERBOSE_PROPERTY = "debug.verbose";
 
     // Set once the saved config has been moved off the pre-1.3 defaults.
-    private static final String DEFAULTS_MIGRATED_FLAG = "_defaults_v13";
 
     private final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService persistExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -116,9 +114,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         configFile = new File(getFilesDir(), "device_profile.conf");
-        ensureConfigFile();
         ConfigManager.reload();
-        migrateLegacyDefaults();
         populateMissingValues();
         schedulePersist();
 
@@ -218,18 +214,21 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPresetPicker() {
         final List<DeviceProfile> presets = DevicePresets.load(this);
-        String currentFingerprint = ConfigManager.getRawProperty("ro.build.fingerprint");
+        String currentFingerprint = ConfigManager.currentProfile()
+                .resolve("ro.build.fingerprint");
         List<String> labels = new ArrayList<>(presets.size());
-        int checkedIdx = -1;
         for (int i = 0; i < presets.size(); i++) {
-            DeviceProfile preset = presets.get(i);
-            labels.add(preset.label());
-            if (checkedIdx < 0 && preset.fingerprint().equals(currentFingerprint)) {
-                checkedIdx = i;
-            }
+            labels.add(presets.get(i).label());
         }
+        int checkedIdx = DevicePresets.findPresetIndex(presets, currentFingerprint);
         showSearchPicker(R.string.device_preset_dialog_title, labels, checkedIdx,
-                index -> applyDeviceProperties(presets.get(index).toProperties()));
+                index -> {
+                    ConfigManager.replaceProfile(presets.get(index).toSnapshot());
+                    schedulePersist();
+                    renderDeviceValue();
+                    androidVersionIdx = AndroidVersionTable.currentIndex();
+                    renderAndroidVersion();
+                });
     }
 
     private void showDeviceEditDialog() {
@@ -281,7 +280,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void applyDeviceProperties(Map<String, String> updates) {
         if (updates.isEmpty()) return;
-        ConfigManager.setProperties(updates);
+        ConfigManager.applyProfileChanges(updates);
         schedulePersist();
         renderDeviceValue();
         androidVersionIdx = AndroidVersionTable.currentIndex();
@@ -315,7 +314,8 @@ public class MainActivity extends AppCompatActivity {
         if (next < 0 || next >= AndroidVersionTable.size()) return;
         androidVersionIdx = next;
         AndroidVersionTable.Entry entry = AndroidVersionTable.get(next);
-        ConfigManager.setProperties(AndroidVersionTable.buildUpdates(entry));
+        ConfigManager.replaceProfile(
+                AndroidVersionTable.withAndroidVersion(ConfigManager.currentProfile(), entry));
         renderAndroidVersion();
         schedulePersist();
     }
@@ -732,6 +732,7 @@ public class MainActivity extends AppCompatActivity {
     // RemotePreferences over the writable IXposedService binder. Runs on
     // persistExecutor, so the binder commit stays off the main thread.
     private void doPersist() {
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         try {
             ConfigManager.saveConfig(configFile);
         } catch (IOException e) {
@@ -740,11 +741,11 @@ public class MainActivity extends AppCompatActivity {
                     Toast.LENGTH_LONG).show());
         }
         SharedPreferences prefs = getSharedPreferences("config", MODE_PRIVATE);
-        SharedPreferences.Editor editor = prefs.edit();
-        for (Map.Entry<String, String> e : ConfigManager.getRawProperties().entrySet()) {
-            editor.putString(e.getKey(), e.getValue());
+        if (!ConfigManager.publishToLegacyPreferences(prefs)) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Legacy preferences commit failed; skipping legacy publication");
+            return;
         }
-        editor.apply();
         makePrefsWorldReadable();
         publishIfWritable();
     }
@@ -752,6 +753,7 @@ public class MainActivity extends AppCompatActivity {
     // Publishes the in-memory config to RemotePreferences when the writable
     // binder is bound; a no-op otherwise. Always invoked on persistExecutor.
     private void publishIfWritable() {
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         if (XposedServiceBridge.isServiceWritable()) {
             ConfigManager.publishToRemotePreferences();
         }
@@ -772,16 +774,8 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // A config saved by 1.1 / 1.2 still carries that version's defaults. Runs
-    // once; a fresh install has nothing to move and only gets the flag.
-    private void migrateLegacyDefaults() {
-        if ("1".equals(ConfigManager.getRawProperty(DEFAULTS_MIGRATED_FLAG))) return;
-        Map<String, String> updates = ConfigManager.getLegacyDefaultUpdates();
-        updates.put(DEFAULTS_MIGRATED_FLAG, "1");
-        ConfigManager.setProperties(updates);
-    }
-
     private void populateMissingValues() {
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         boolean dirty = false;
         for (IdentifierRegistry.Definition d : IdentifierRegistry.all()) {
             String value = ConfigManager.getIdentifierValue(d.id);
@@ -795,15 +789,6 @@ public class MainActivity extends AppCompatActivity {
                 ConfigManager.saveConfig(configFile);
             } catch (IOException ignored) {
             }
-        }
-    }
-
-    private void ensureConfigFile() {
-        if (configFile.exists()) return;
-        try (FileOutputStream fos = new FileOutputStream(configFile)) {
-            fos.write(ConfigManager.getDefaultConfigText().getBytes());
-            fos.flush();
-        } catch (IOException ignored) {
         }
     }
 

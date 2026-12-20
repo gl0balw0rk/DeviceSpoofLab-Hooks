@@ -393,7 +393,8 @@ public class MainHook implements IXposedHookLoadPackage {
             // libraries are hooked: the WebView and Play services code loaded
             // into the process are other packages'.
             settings.put("app.package", lpparam.packageName);
-            NativeHooks.tryInstall(ConfigManager.getAllSpoofedProperties(), settings);
+            NativeHooks.tryInstall(ConfigManager.getAllSpoofedProperties(), settings,
+                    ConfigManager.getAbsentProfileKeys());
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": NativeHooks failed: " + t.getMessage());
         }
