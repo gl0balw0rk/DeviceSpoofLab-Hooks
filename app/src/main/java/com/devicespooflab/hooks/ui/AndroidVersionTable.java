@@ -41,7 +41,7 @@ public final class AndroidVersionTable {
             new Entry(37, "17", "Android 17 (SDK 37)", "CP3A.260905.009", "2026-09-05"),
     };
 
-    public static final int DEFAULT_INDEX = 10;
+    public static final int DEFAULT_INDEX = 9;
 
     // Every partition fingerprint the config carries; all must agree.
     static final String[] FINGERPRINT_KEYS = {
@@ -51,6 +51,7 @@ public final class AndroidVersionTable {
             "ro.system_ext.build.fingerprint",
             "ro.vendor.build.fingerprint",
             "ro.odm.build.fingerprint",
+            "ro.odm_dlkm.build.fingerprint",
             "ro.bootimage.build.fingerprint",
             "ro.system_dlkm.build.fingerprint",
             "ro.vendor_dlkm.build.fingerprint",
@@ -121,7 +122,7 @@ public final class AndroidVersionTable {
         out.put("ro.product.build.version.sdk", sdk);
 
         for (String partition : new String[]{
-                "vendor", "vendor_dlkm", "odm", "bootimage", "system_dlkm"}) {
+                "vendor", "vendor_dlkm", "odm", "odm_dlkm", "bootimage", "system_dlkm"}) {
             out.put("ro.%s.build.version.release".replace("%s", partition), release);
             out.put("ro.%s.build.version.release_or_codename".replace("%s", partition), release);
         }

@@ -25,6 +25,10 @@ PRODUCTION_SOURCES = [
     / "profile" / "PropertyState.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "profile" / "ProfileSnapshot.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "profile" / "ProfileDerivations.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "profile" / "ProfileSnapshotValidator.java",
 ]
 
 STUBS = {
@@ -108,7 +112,7 @@ def write_preset_expansion_test(temporary):
             f"    profile.props.put({json.dumps(key)}, {json.dumps(value)});"
         )
     lines.extend([
-        "    Map<String, String> expanded = profile.toProperties();",
+        "    Map<String, String> expanded = profile.toSnapshot().resolvedValues();",
         "    Method method = ConfigManager.class.getDeclaredMethod(\"getEmbeddedDefaults\");",
         "    method.setAccessible(true);",
         "    Map<String, String> defaults = (Map<String, String>) method.invoke(null);",
