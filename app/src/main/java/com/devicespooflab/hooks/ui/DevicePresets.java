@@ -133,6 +133,14 @@ public final class DevicePresets {
         return p;
     }
 
+    public static int findPresetIndex(List<DeviceProfile> presets, String fingerprint) {
+        if (fingerprint == null) return -1;
+        for (int i = 0; i < presets.size(); i++) {
+            if (fingerprint.equals(presets.get(i).fingerprint())) return i;
+        }
+        return -1;
+    }
+
     private static String readFully(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];

@@ -1,8 +1,11 @@
 package com.devicespooflab.hooks;
 
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
 import com.devicespooflab.hooks.profile.PropertyState;
 import com.devicespooflab.hooks.ui.DevicePresets;
 import com.devicespooflab.hooks.ui.DeviceProfile;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.List;
 import org.json.JSONException;
 
@@ -13,6 +16,7 @@ public final class DevicePresetsJvmTest {
         rejectInvalidStateWithContext();
         rejectMetadataErrorsWithProfileIndex();
         rejectEffectiveVersionOverrides();
+        selectCurrentPresetWithDerivedFingerprint();
         System.out.println("PASS: real DevicePresets org.json parser tests");
     }
 
@@ -117,6 +121,23 @@ public final class DevicePresetsJvmTest {
             }
         }
         System.out.println("PASS: effective SDK and release overrides rejected");
+    }
+
+    private static void selectCurrentPresetWithDerivedFingerprint() throws Exception {
+        String json = new String(Files.readAllBytes(Paths.get(
+                "app", "src", "main", "assets", "device_presets.json")), "UTF-8");
+        List<DeviceProfile> profiles = DevicePresets.parse(json);
+        ProfileSnapshot current = profiles.get(0).toSnapshot();
+        require(!current.toPersistedMap().containsKey("ro.build.fingerprint"),
+                "S23 fixture unexpectedly stores its derived fingerprint as raw");
+        String resolved = current.resolve("ro.build.fingerprint");
+        require(profiles.get(0).fingerprint().equals(resolved),
+                "derived S23 fingerprint does not match its preset");
+        require(DevicePresets.findPresetIndex(profiles, resolved) == 0,
+                "current S23 preset is not selected from its derived fingerprint");
+        require(DevicePresets.findPresetIndex(profiles, "missing-fingerprint") == -1,
+                "unknown fingerprint selected a preset");
+        System.out.println("PASS: current preset selection uses the resolved fingerprint");
     }
 
     private static String validProfileJson() {

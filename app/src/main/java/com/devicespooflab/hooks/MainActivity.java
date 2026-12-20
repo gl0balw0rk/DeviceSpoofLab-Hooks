@@ -214,16 +214,13 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPresetPicker() {
         final List<DeviceProfile> presets = DevicePresets.load(this);
-        String currentFingerprint = ConfigManager.getRawProperty("ro.build.fingerprint");
+        String currentFingerprint = ConfigManager.currentProfile()
+                .resolve("ro.build.fingerprint");
         List<String> labels = new ArrayList<>(presets.size());
-        int checkedIdx = -1;
         for (int i = 0; i < presets.size(); i++) {
-            DeviceProfile preset = presets.get(i);
-            labels.add(preset.label());
-            if (checkedIdx < 0 && preset.fingerprint().equals(currentFingerprint)) {
-                checkedIdx = i;
-            }
+            labels.add(presets.get(i).label());
         }
+        int checkedIdx = DevicePresets.findPresetIndex(presets, currentFingerprint);
         showSearchPicker(R.string.device_preset_dialog_title, labels, checkedIdx,
                 index -> {
                     ConfigManager.replaceProfile(presets.get(index).toSnapshot());
@@ -735,7 +732,7 @@ public class MainActivity extends AppCompatActivity {
     // RemotePreferences over the writable IXposedService binder. Runs on
     // persistExecutor, so the binder commit stays off the main thread.
     private void doPersist() {
-        if (ConfigManager.isConfigReadFailed()) return;
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         try {
             ConfigManager.saveConfig(configFile);
         } catch (IOException e) {
@@ -744,11 +741,11 @@ public class MainActivity extends AppCompatActivity {
                     Toast.LENGTH_LONG).show());
         }
         SharedPreferences prefs = getSharedPreferences("config", MODE_PRIVATE);
-        SharedPreferences.Editor editor = prefs.edit();
-        for (Map.Entry<String, String> e : ConfigManager.getRawProperties().entrySet()) {
-            editor.putString(e.getKey(), e.getValue());
+        if (!ConfigManager.publishToLegacyPreferences(prefs)) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Legacy preferences commit failed; skipping legacy publication");
+            return;
         }
-        editor.apply();
         makePrefsWorldReadable();
         publishIfWritable();
     }
@@ -756,7 +753,7 @@ public class MainActivity extends AppCompatActivity {
     // Publishes the in-memory config to RemotePreferences when the writable
     // binder is bound; a no-op otherwise. Always invoked on persistExecutor.
     private void publishIfWritable() {
-        if (ConfigManager.isConfigReadFailed()) return;
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         if (XposedServiceBridge.isServiceWritable()) {
             ConfigManager.publishToRemotePreferences();
         }
@@ -778,7 +775,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void populateMissingValues() {
-        if (ConfigManager.isConfigReadFailed()) return;
+        if (ConfigManager.isConfigReadFailed() || ConfigManager.isConfigWriteBlocked()) return;
         boolean dirty = false;
         for (IdentifierRegistry.Definition d : IdentifierRegistry.all()) {
             String value = ConfigManager.getIdentifierValue(d.id);

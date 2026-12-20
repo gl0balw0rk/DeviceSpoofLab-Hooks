@@ -7,6 +7,7 @@ import com.devicespooflab.hooks.ui.DeviceProfile;
 import com.devicespooflab.hooks.hooks.BuildHooks;
 import com.devicespooflab.hooks.hooks.SystemPropertiesHooks;
 import com.devicespooflab.hooks.utils.ConfigManager;
+import com.devicespooflab.hooks.utils.XposedServiceBridge;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -31,6 +32,10 @@ public final class StateAwareHooksJvmTest {
                 StateAwareHooksJvmTest::testPartitionFingerprintCallback);
         run("Build static fields preserve passthrough without historical defaults",
                 StateAwareHooksJvmTest::testBuildStaticFields);
+        run("future schema leaves Build static fields unchanged",
+                StateAwareHooksJvmTest::testFutureSchemaLeavesBuildFieldsUnchanged);
+        run("future schema recovery preserves Build methods and applies valid values",
+                StateAwareHooksJvmTest::testFutureSchemaRecoveryBuildMethods);
         System.out.println("State-aware hooks result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -182,6 +187,97 @@ public final class StateAwareHooksJvmTest {
                         + TestBuildFields.SOC_MODEL);
     }
 
+    private static void testFutureSchemaLeavesBuildFieldsUnchanged() throws Exception {
+        Map<String, String> future = new HashMap<>();
+        future.put("_profile.schema", "2");
+        exact(future, "ro.product.model", "Future Phone");
+        exact(future, "ro.build.id", "FUTURE.BUILD.ID");
+        setConfig(future);
+        Field blocked = ConfigManager.class.getDeclaredField("configWriteBlocked");
+        blocked.setAccessible(true);
+        blocked.setBoolean(null, true);
+
+        TestBuildFields.ID = "host-id";
+        TestBuildFields.MODEL = "host-model";
+        TestBuildFields.FINGERPRINT = "host-fingerprint";
+        TestBuildFields.SOC_MODEL = "host-soc";
+        TestBuildFields.HOST = "host-build";
+        TestBuildFields.USER = "host-user";
+        spoofBuildFields();
+        require("host-id".equals(TestBuildFields.ID)
+                        && "host-model".equals(TestBuildFields.MODEL)
+                        && "host-fingerprint".equals(TestBuildFields.FINGERPRINT)
+                        && "host-soc".equals(TestBuildFields.SOC_MODEL)
+                        && "host-build".equals(TestBuildFields.HOST)
+                        && "host-user".equals(TestBuildFields.USER),
+                "future schema mutated Build fields: id=" + TestBuildFields.ID
+                        + ", model=" + TestBuildFields.MODEL
+                        + ", fingerprint=" + TestBuildFields.FINGERPRINT
+                        + ", soc=" + TestBuildFields.SOC_MODEL
+                        + ", host=" + TestBuildFields.HOST
+                        + ", user=" + TestBuildFields.USER);
+    }
+
+    private static void testFutureSchemaRecoveryBuildMethods() throws Exception {
+        XposedHelpers.clearHooksForTest();
+        Map<String, String> future = new HashMap<>();
+        future.put("_profile.schema", "2");
+        exact(future, "ro.product.model", "Future Phone");
+        setConfig(future);
+        Field blocked = ConfigManager.class.getDeclaredField("configWriteBlocked");
+        blocked.setAccessible(true);
+        blocked.setBoolean(null, true);
+
+        XC_LoadPackage.LoadPackageParam lpparam = new XC_LoadPackage.LoadPackageParam();
+        lpparam.classLoader = StateAwareHooksJvmTest.class.getClassLoader();
+        BuildHooks.hook(lpparam);
+        Class<?> buildClass = Class.forName("android.os.Build");
+        Class<?> partitionClass = Class.forName("android.os.Build$Partition");
+        XC_MethodHook getString = XposedHelpers.getHookForTest(buildClass, "getString");
+        XC_MethodHook getSerial = XposedHelpers.getHookForTest(buildClass, "getSerial");
+        XC_MethodHook partition = XposedHelpers.getHookForTest(partitionClass, "getFingerprint");
+        require(getString != null && getSerial != null && partition != null,
+                "blocked startup failed to register Build callbacks");
+
+        assertBefore(getString, new Object[]{"ro.product.model"},
+                "host-model", "host-model", "blocked Build.getString");
+        assertBefore(getSerial, new Object[0],
+                "host-serial", "host-serial", "blocked Build.getSerial");
+        assertPartition(partition, "vendor", "host-vendor", "host-vendor",
+                "blocked Build.Partition");
+
+        Map<String, String> valid = baseConfig();
+        valid.put(ProfileSnapshot.SCHEMA_KEY, ProfileSnapshot.SCHEMA_VERSION);
+        derived(valid, "ro.build.fingerprint", "main_fingerprint");
+        exact(valid, "ro.serialno", "valid-serial");
+        exact(valid, "ro.boot.serialno", "valid-serial");
+        exact(valid, "ro.vendor.build.fingerprint",
+                "valid/vendor/product:15/VALID.ID/abc:user/release-keys");
+        valid.put("ro.product.model", "Valid Phone");
+        TestPreferences remote = new TestPreferences(valid);
+        XposedServiceBridge.setRemotePreferencesForTest(remote);
+        try {
+            require(ConfigManager.loadFromRemotePreferences(),
+                    "schema-1 remote source did not load after schema 2");
+            require(!ConfigManager.isConfigWriteBlocked(),
+                    "schema-1 recovery did not clear the write/runtime block");
+            // This is the same refresh entry point MainHook.applyLoadedConfig()
+            // uses after a remote generation change; hook registration must have
+            // survived the initially blocked state.
+            BuildHooks.refreshStaticFields(lpparam.classLoader);
+
+            assertBefore(getString, new Object[]{"ro.product.model"},
+                    "host-model", "Valid Phone", "recovered Build.getString");
+            assertBefore(getSerial, new Object[0],
+                    "host-serial", "valid-serial", "recovered Build.getSerial");
+            assertPartition(partition, "vendor", "host-vendor",
+                    "valid/vendor/product:15/VALID.ID/abc:user/release-keys",
+                    "recovered Build.Partition");
+        } finally {
+            XposedServiceBridge.setRemotePreferencesForTest(null);
+        }
+    }
+
     private static Map<String, String> baseConfig() {
         Map<String, String> config = new HashMap<>();
         exact(config, "ro.product.brand", "samsung");
@@ -198,6 +294,16 @@ public final class StateAwareHooksJvmTest {
         exact(config, "ro.build.type", "user");
         exact(config, "ro.build.tags", "release-keys");
         return config;
+    }
+
+    private static void assertBefore(XC_MethodHook hook, Object[] args,
+                                     Object original, Object expected, String label) throws Exception {
+        XC_MethodHook.MethodHookParam param = new XC_MethodHook.MethodHookParam();
+        param.args = args;
+        param.setResult(original);
+        invokeHook(hook, param, false);
+        require(expected == null ? param.getResult() == null : expected.equals(param.getResult()),
+                label + ": expected <" + expected + "> but was <" + param.getResult() + ">");
     }
 
     private static void assertAfter(XC_MethodHook hook, Object[] args,
@@ -310,7 +416,40 @@ public final class StateAwareHooksJvmTest {
         public String getName() { return name; }
     }
 
+    private static final class TestPreferences implements android.content.SharedPreferences {
+        private final Map<String, Object> values = new HashMap<>();
+        TestPreferences(Map<String, String> source) { values.putAll(source); }
+        @Override public Map<String, ?> getAll() { return new HashMap<>(values); }
+        @Override public String getString(String key, String defaultValue) {
+            Object value = values.get(key);
+            return value instanceof String ? (String) value : defaultValue;
+        }
+        @Override public android.content.SharedPreferences.Editor edit() {
+            return new android.content.SharedPreferences.Editor() {
+                private final Map<String, String> pending = new HashMap<>();
+                private boolean clear;
+                @Override public android.content.SharedPreferences.Editor clear() {
+                    clear = true;
+                    return this;
+                }
+                @Override public android.content.SharedPreferences.Editor putString(
+                        String key, String value) {
+                    pending.put(key, value);
+                    return this;
+                }
+                @Override public boolean commit() {
+                    if (clear) values.clear();
+                    values.putAll(pending);
+                    return true;
+                }
+            };
+        }
+    }
+
     public static final class TestBuildFields {
+        public static String ID;
+        public static String MODEL;
+        public static String FINGERPRINT;
         public static String SOC_MODEL;
         public static String HOST;
         public static String USER;

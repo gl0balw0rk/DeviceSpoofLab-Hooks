@@ -45,6 +45,9 @@ public class ConfigManager {
     private static volatile Map<String, String> allProperties = null;
     private static volatile ProfileSnapshot profileSnapshot = null;
     private static volatile boolean configReadFailed = false;
+    // A readable but unknown future schema is preserved, never migrated or
+    // republished as the currently understood schema.
+    private static volatile boolean configWriteBlocked = false;
 
     // Where the live config came from, for the verbose startup line.
     private static volatile String loadSource = "embedded defaults";
@@ -172,12 +175,13 @@ public class ConfigManager {
     }
 
     public static synchronized boolean publishToRemotePreferences() {
-        if (configReadFailed) return false;
+        if (configReadFailed || configWriteBlocked) return false;
         android.content.SharedPreferences prefs =
                 XposedServiceBridge.getRemotePreferences("config");
         if (prefs == null) return false;
         try {
             if (allProperties == null) init();
+            if (configReadFailed || configWriteBlocked) return false;
             String generation = String.valueOf(System.currentTimeMillis());
             android.content.SharedPreferences.Editor editor = prefs.edit().clear();
             for (Map.Entry<String, String> e : allProperties.entrySet()) {
@@ -201,6 +205,28 @@ public class ConfigManager {
             android.util.Log.w("DeviceSpoofLab",
                     "publishToRemotePreferences failed: " + t.getClass().getSimpleName()
                             + ": " + t.getMessage());
+            return false;
+        }
+    }
+
+    // Legacy XSharedPreferences is a full snapshot too: leaving removed keys in
+    // its XML would resurrect a previous profile on the next reload.
+    public static synchronized boolean publishToLegacyPreferences(
+            android.content.SharedPreferences preferences) {
+        if (configReadFailed || configWriteBlocked || preferences == null) return false;
+        try {
+            if (allProperties == null) init();
+            if (configReadFailed || configWriteBlocked) return false;
+            android.content.SharedPreferences.Editor editor = preferences.edit().clear();
+            for (Map.Entry<String, String> entry : allProperties.entrySet()) {
+                if (entry.getKey() == null) continue;
+                editor.putString(entry.getKey(),
+                        entry.getValue() == null ? "" : entry.getValue());
+            }
+            return editor.commit();
+        } catch (Throwable error) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "publishToLegacyPreferences failed: " + error.getMessage());
             return false;
         }
     }
@@ -309,8 +335,21 @@ public class ConfigManager {
         return configReadFailed;
     }
 
+    public static boolean isConfigWriteBlocked() {
+        return configWriteBlocked;
+    }
+
     private static Map<String, String> normalizeLoadedConfig(Map<String, String> loaded) {
-        if (configReadFailed) return new HashMap<>(loaded);
+        if (configReadFailed) {
+            configWriteBlocked = false;
+            return new HashMap<>(loaded);
+        }
+        configWriteBlocked = LegacyProfileSupport.hasUnsupportedProfileSchema(loaded);
+        if (configWriteBlocked) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Unknown profile schema preserved without migration or publication");
+            return new HashMap<>(loaded);
+        }
         try {
             return LegacyProfileSupport.normalizeLegacy(
                     loaded, getDefaultProfileSnapshot(), getEmbeddedDefaults());
@@ -327,6 +366,12 @@ public class ConfigManager {
 
     public static synchronized ProfileSnapshot currentProfile() {
         if (allProperties == null) init();
+        if (configWriteBlocked) {
+            profileSnapshot = new ProfileSnapshot(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, PropertyState>emptyMap());
+            return profileSnapshot;
+        }
         ProfileSnapshot snapshot = profileSnapshot;
         if (snapshot != null) return snapshot;
         try {
@@ -836,6 +881,7 @@ public class ConfigManager {
     }
 
     private static String getConfigValue(String key) {
+        if (configWriteBlocked) return null;
         Map<String, String> props = allProperties;
         if (props == null) {
             init();
@@ -885,6 +931,7 @@ public class ConfigManager {
         }
 
         PropertyState profileState = currentProfile().states().get(key);
+        if (configWriteBlocked) return defaultValue;
         if (profileState != null) {
             if (profileState.kind() == PropertyState.Kind.PASSTHROUGH) {
                 return defaultValue;
@@ -1305,6 +1352,7 @@ public class ConfigManager {
             init();
             props = allProperties;
         }
+        if (configWriteBlocked) return new HashMap<>();
         ProfileSnapshot profile = currentProfile();
         HashMap<String, String> out = new HashMap<>();
 
@@ -1347,6 +1395,8 @@ public class ConfigManager {
     // Settings of the native layer itself. Kept apart from the property map
     // so no property read is ever answered from them.
     public static HashMap<String, String> getNativeSettings() {
+        if (allProperties == null) init();
+        if (configWriteBlocked) return new HashMap<>();
         HashMap<String, String> out = new HashMap<>();
         out.put("debug.verbose", isVerboseLoggingEnabled() ? "1" : "0");
         putIfNonEmpty(out, "kernel.osrelease", getKernelOsRelease());
@@ -1408,6 +1458,7 @@ public class ConfigManager {
     public static Set<String> getAbsentProfileKeys() {
         Set<String> out = new HashSet<>();
         ProfileSnapshot profile = currentProfile();
+        if (configWriteBlocked) return out;
         for (Map.Entry<String, PropertyState> entry : profile.states().entrySet()) {
             if (entry.getValue().kind() == PropertyState.Kind.ABSENT
                     && isPropertyEnabled(entry.getKey())
@@ -1960,11 +2011,17 @@ public class ConfigManager {
     }
 
     public static synchronized void saveConfig(File target) throws IOException {
-        if (configReadFailed) {
-            android.util.Log.w("DeviceSpoofLab", "Refusing to overwrite an unreadable config");
+        if (configReadFailed || configWriteBlocked) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Refusing to overwrite an unreadable or unsupported config");
             return;
         }
         if (allProperties == null) init();
+        if (configReadFailed || configWriteBlocked) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Refusing to overwrite an unreadable or unsupported config");
+            return;
+        }
         File parent = target.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         File tmp = new File(parent, target.getName() + ".tmp");

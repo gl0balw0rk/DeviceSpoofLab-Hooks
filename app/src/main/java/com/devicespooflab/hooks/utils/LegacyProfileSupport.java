@@ -37,6 +37,10 @@ public final class LegacyProfileSupport {
             return out;
         }
 
+        if (hasUnsupportedProfileSchema(raw)) {
+            return new HashMap<>(raw);
+        }
+
         Map<String, String> migrated = new HashMap<>(raw);
         if (!"1".equals(migrated.get("_profile.schema"))
                 && !"1".equals(migrated.get("_defaults_v13"))) {
@@ -79,6 +83,12 @@ public final class LegacyProfileSupport {
             profileValues.put("hardware.cpu.cores", profileValues.get("cpuinfo.cores"));
         }
         return toStatefulConfig(profileValues);
+    }
+
+    public static boolean hasUnsupportedProfileSchema(Map<String, String> raw) {
+        if (raw == null) return false;
+        String schema = raw.get(ProfileSnapshot.SCHEMA_KEY);
+        return schema != null && !ProfileSnapshot.SCHEMA_VERSION.equals(schema);
     }
 
     public static boolean isModuleSettingKey(String key) {

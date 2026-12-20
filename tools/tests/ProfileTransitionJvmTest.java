@@ -19,6 +19,7 @@ public final class ProfileTransitionJvmTest {
     public static void main(String[] args) throws Exception {
         testAllOrderedTransitions();
         testStateAwareAndroidVersionChange();
+        testVersionChangeUpdatesMainDescription();
         testManualChangeMarksUnknownPropertyExact();
         testReplacementRecoversFromInvalidPreviousState();
         testAllBuildDatesAreInvalidated();
@@ -94,6 +95,62 @@ public final class ProfileTransitionJvmTest {
                         .equals(customChanged.resolve("ro.build.fingerprint")),
                 "noncanonical exact fingerprint is preserved");
         System.out.println("PASS: version change preserves GRF and custom fingerprint");
+    }
+
+    private static void testVersionChangeUpdatesMainDescription() {
+        DeviceProfile bgx5 = null;
+        for (DeviceProfile profile : readProfiles()) {
+            if ("BGX5".equals(profile.model)) {
+                bgx5 = profile;
+                break;
+            }
+        }
+        require(bgx5 != null, "BGX5 fixture missing");
+        ProfileSnapshot current = bgx5.toSnapshot();
+        String oldDescription = "qssi_64-user 15 AQ3A.250728.001 202603010850 release-keys";
+        require(oldDescription.equals(current.resolve("ro.build.description")),
+                "unexpected BGX5 description fixture");
+        String oldVendorFingerprint = current.resolve("ro.vendor.build.fingerprint");
+
+        ProfileSnapshot changed = AndroidVersionTable.withAndroidVersion(
+                current, AndroidVersionTable.get(10));
+        require("qssi_64-user 16 BP4A.251205.006 202603010850 release-keys"
+                        .equals(changed.resolve("ro.build.description")),
+                "exact main description retained the previous release/build: "
+                        + changed.resolve("ro.build.description"));
+        require(changed.states().get("ro.build.description").kind() == PropertyState.Kind.EXACT,
+                "updated OEM description should remain exact");
+        require(oldVendorFingerprint.equals(changed.resolve("ro.vendor.build.fingerprint")),
+                "exact GRF fingerprint changed with main version");
+
+        ProfileSnapshot s23 = readProfiles().get(0).toSnapshot();
+        ProfileSnapshot derived = AndroidVersionTable.withAndroidVersion(
+                s23, AndroidVersionTable.get(10));
+        require("dm3qxxx-user 16 BP4A.251205.006 S918BXXU8DYD9 release-keys"
+                        .equals(derived.resolve("ro.build.description")),
+                "derived description did not rederive from the new build");
+        require(derived.states().get("ro.build.description").kind()
+                        == PropertyState.Kind.DERIVED,
+                "derived description became exact unexpectedly");
+
+        ProfileSnapshot ambiguousSource = withExactProperty(current,
+                "ro.build.description", "custom-description-without-build-markers");
+        ProfileSnapshot ambiguous = AndroidVersionTable.withAndroidVersion(
+                ambiguousSource, AndroidVersionTable.get(10));
+        require(ambiguous.states().get("ro.build.description").kind()
+                        == PropertyState.Kind.PASSTHROUGH,
+                "ambiguous exact description was kept or rewritten instead of passthrough");
+        require(ambiguous.resolve("ro.build.description") == null,
+                "ambiguous description still resolves after version change");
+
+        ProfileSnapshot withGrfDescription = withExactProperty(current,
+                "ro.vendor.build.description", "vendor-custom-15-AQ3A.250728.001");
+        ProfileSnapshot grfChanged = AndroidVersionTable.withAndroidVersion(
+                withGrfDescription, AndroidVersionTable.get(10));
+        require("vendor-custom-15-AQ3A.250728.001".equals(
+                        grfChanged.resolve("ro.vendor.build.description")),
+                "main version change propagated into an exact GRF description");
+        System.out.println("PASS: version change updates only the effective main description");
     }
 
     private static void testManualChangeMarksUnknownPropertyExact() throws Exception {

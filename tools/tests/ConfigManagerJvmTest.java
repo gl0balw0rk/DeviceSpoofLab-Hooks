@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 public final class ConfigManagerJvmTest {
     private static int passed;
@@ -59,6 +60,8 @@ public final class ConfigManagerJvmTest {
                 ConfigManagerJvmTest::testEmptyConfigProducesS23Snapshot);
         run("remote preferences preserve profile state round trip",
                 ConfigManagerJvmTest::testRemotePreferencesStateRoundTrip);
+        run("legacy preferences replace removed profile keys",
+                ConfigManagerJvmTest::testLegacyPreferencesReplaceRemovedProfileKeys);
         run("unreadable config stays passthrough and is not replaced",
                 ConfigManagerJvmTest::testUnreadableConfigStaysPassthrough);
         run("read failure cannot overwrite file or remote preferences",
@@ -69,6 +72,10 @@ public final class ConfigManagerJvmTest {
                 ConfigManagerJvmTest::testSameBuildIdDifferentIncremental);
         run("invalid persisted metadata resolves defensively as passthrough",
                 ConfigManagerJvmTest::testInvalidPersistedMetadata);
+        run("future schema is preserved without runtime application or publication",
+                ConfigManagerJvmTest::testFutureSchemaIsPreservedAndNotPublished);
+        run("future schema blocks native maps and generated runtime specials",
+                ConfigManagerJvmTest::testFutureSchemaBlocksRuntimeAndNativeState);
 
         System.out.println("Result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -360,6 +367,37 @@ public final class ConfigManagerJvmTest {
         System.out.println("PASS: remote preferences preserve profile state");
     }
 
+    private static void testLegacyPreferencesReplaceRemovedProfileKeys() throws Exception {
+        ProfileSnapshot pkc = presetSnapshot("PKC110");
+        InMemorySharedPreferences preferences = new InMemorySharedPreferences();
+        Map<String, String> initial = new HashMap<>(pkc.toPersistedMap());
+        initial.put("identifier.gaid", "keep-me");
+        setConfig(initial);
+        require(ConfigManager.getRawProperties().containsKey("ro.boot.ddr_size"),
+                "PKC110 fixture lacks the key used for the residue check");
+        require(ConfigManager.publishToLegacyPreferences(preferences),
+                "initial legacy publication failed");
+        require(preferences.getAll().containsKey("ro.boot.ddr_size"),
+                "initial legacy publication lacks PKC110 key");
+
+        ProfileSnapshot s23 = defaultS23Snapshot();
+        Map<String, String> replacement = new HashMap<>(s23.toPersistedMap());
+        replacement.put("identifier.gaid", "keep-me");
+        setConfig(replacement);
+        require(ConfigManager.publishToLegacyPreferences(preferences),
+                "replacement legacy publication failed");
+        require(!preferences.getAll().containsKey("ro.boot.ddr_size"),
+                "removed PKC110 value survived in legacy preferences");
+        require(!preferences.getAll().containsKey("_profile.state.ro.boot.ddr_size"),
+                "removed PKC110 state survived in legacy preferences");
+        require("keep-me".equals(preferences.getString("identifier.gaid", null)),
+                "module identifier was not preserved");
+        require(ProfileSnapshot.fromPersistedMap(stringMap(preferences.getAll()))
+                        .toPersistedMap().equals(s23.toPersistedMap()),
+                "legacy preferences do not contain exactly the S23 snapshot");
+        System.out.println("PASS: legacy preferences remove stale profile keys");
+    }
+
     private static void testUnreadableConfigStaysPassthrough() throws Exception {
         Field flag = ConfigManager.class.getDeclaredField("configReadFailed");
         flag.setAccessible(true);
@@ -473,6 +511,96 @@ public final class ConfigManagerJvmTest {
                 readFixture(name), defaultS23Snapshot(), embeddedDefaults());
     }
 
+    private static void testFutureSchemaIsPreservedAndNotPublished() throws Exception {
+        Map<String, String> future = new HashMap<>();
+        future.put("_profile.schema", "2");
+        future.put("_profile.state.ro.product.model", "exact");
+        future.put("ro.product.model", "Future Phone");
+        future.put("_profile.future.mode", "preserve-me");
+        future.put("_generation", "future-generation");
+
+        Map<String, String> normalized = LegacyProfileSupport.normalizeLegacy(
+                future, defaultS23Snapshot(), embeddedDefaults());
+        require(future.equals(normalized),
+                "future schema was migrated destructively: " + normalized);
+
+        Method normalize = ConfigManager.class.getDeclaredMethod("normalizeLoadedConfig", Map.class);
+        normalize.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, String> result = (Map<String, String>) normalize.invoke(null, future);
+        require(future.equals(result), "ConfigManager changed the future schema map");
+        require(ConfigManager.isConfigWriteBlocked(),
+                "future schema did not enter the non-publishable state");
+        setConfig(result);
+        require(ConfigManager.currentProfile().profileKeys().isEmpty(),
+                "unknown future profile states became effective");
+        require("host-model".equals(ConfigManager.getSystemProperty(
+                        "ro.product.model", "host-model")),
+                "future raw value was applied through the legacy fallback");
+        require(ConfigManager.getProfileState("ro.product.model").kind()
+                        == PropertyState.Kind.PASSTHROUGH,
+                "future profile field is not defensive passthrough");
+
+        Path target = Files.createTempFile("future-schema", ".conf");
+        byte[] original = "sentinel=true\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(target, original);
+        InMemorySharedPreferences remote = new InMemorySharedPreferences();
+        remote.edit().putString("sentinel", "keep").commit();
+        InMemorySharedPreferences legacy = new InMemorySharedPreferences();
+        legacy.edit().putString("sentinel", "keep").commit();
+        XposedServiceBridge.setRemotePreferencesForTest(remote);
+        try {
+            ConfigManager.saveConfig(target.toFile());
+            require(java.util.Arrays.equals(original, Files.readAllBytes(target)),
+                    "future schema overwrote the config file");
+            require(!ConfigManager.publishToRemotePreferences(),
+                    "future schema published to RemotePreferences");
+            require("keep".equals(remote.getString("sentinel", null)),
+                    "future schema changed remote preferences");
+            require(!ConfigManager.publishToLegacyPreferences(legacy),
+                    "future schema published to legacy preferences");
+            require("keep".equals(legacy.getString("sentinel", null)),
+                    "future schema changed legacy preferences");
+        } finally {
+            XposedServiceBridge.setRemotePreferencesForTest(null);
+            Files.deleteIfExists(target);
+        }
+
+        Map<String, String> valid = defaultS23Snapshot().toPersistedMap();
+        normalize.invoke(null, valid);
+        require(!ConfigManager.isConfigWriteBlocked(),
+                "a later schema-1 source did not clear the publication block");
+        System.out.println("PASS: future schema preserved and all publication paths blocked");
+    }
+
+    private static void testFutureSchemaBlocksRuntimeAndNativeState() throws Exception {
+        Map<String, String> future = new HashMap<>();
+        future.put("_profile.schema", "2");
+        future.put("_profile.state.ro.product.model", "exact");
+        future.put("ro.product.model", "Future Phone");
+        future.put("_profile.state.ro.build.id", "exact");
+        future.put("ro.build.id", "FUTURE.BUILD.ID");
+        Method normalize = ConfigManager.class.getDeclaredMethod("normalizeLoadedConfig", Map.class);
+        normalize.setAccessible(true);
+        normalize.invoke(null, future);
+        require(ConfigManager.isConfigWriteBlocked(), "future schema is not blocked");
+        setConfig(future);
+
+        Map<String, String> nativeValues = ConfigManager.getAllSpoofedProperties();
+        Set<String> nativeAbsent = ConfigManager.getAbsentProfileKeys();
+        Map<String, String> nativeSettings = ConfigManager.getNativeSettings();
+        String buildId = ConfigManager.getSystemProperty("ro.build.id", "host-id");
+        require(nativeValues.isEmpty(),
+                "future raw values reached native properties: " + nativeValues);
+        require(nativeAbsent.isEmpty(),
+                "future config manufactured legacy absent masks: " + nativeAbsent);
+        require(nativeSettings.isEmpty(),
+                "future config produced native settings: " + nativeSettings);
+        require("host-id".equals(buildId),
+                "future build ID was generated/applied instead of passthrough: " + buildId);
+        System.out.println("PASS: future schema has no native/generated runtime state");
+    }
+
     private static String mapDifference(Map<String, String> actual,
                                         Map<String, String> expected) {
         StringBuilder out = new StringBuilder();
@@ -516,6 +644,23 @@ public final class ConfigManagerJvmTest {
             }
         }
         return values;
+    }
+
+    private static ProfileSnapshot presetSnapshot(String model) throws Exception {
+        String json = new String(Files.readAllBytes(Paths.get(
+                "app", "src", "main", "assets", "device_presets.json")), "UTF-8");
+        for (DeviceProfile profile : DevicePresets.parse(json)) {
+            if (model.equals(profile.model)) return profile.toSnapshot();
+        }
+        throw new AssertionError("missing preset " + model);
+    }
+
+    private static Map<String, String> stringMap(Map<String, ?> input) {
+        Map<String, String> out = new HashMap<>();
+        for (Map.Entry<String, ?> entry : input.entrySet()) {
+            out.put(entry.getKey(), entry.getValue() == null ? "" : entry.getValue().toString());
+        }
+        return out;
     }
 
     private static ProfileSnapshot defaultS23Snapshot() throws Exception {

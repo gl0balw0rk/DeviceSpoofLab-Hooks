@@ -6,6 +6,8 @@ import com.devicespooflab.hooks.utils.ConfigManager;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class AndroidVersionTable {
 
@@ -119,6 +121,25 @@ public final class AndroidVersionTable {
             putDerived(values, states, "ro.build.fingerprint", "main_fingerprint");
         }
 
+        PropertyState descriptionState = states.get("ro.build.description");
+        if (descriptionState != null
+                && descriptionState.kind() == PropertyState.Kind.EXACT) {
+            String description = current.resolve("ro.build.description");
+            String oldRelease = current.resolve("ro.build.version.release");
+            String oldBuildId = current.resolve("ro.build.id");
+            if (description != null && !description.isEmpty()) {
+                if (hasToken(description, oldRelease) && hasToken(description, oldBuildId)) {
+                    String updated = replaceToken(description, oldRelease, entry.release);
+                    updated = replaceToken(updated, oldBuildId, entry.buildId);
+                    putExact(values, states, "ro.build.description", updated);
+                } else {
+                    // Do not let an exact description advertise the old build
+                    // when its OEM format cannot be updated unambiguously.
+                    putPassthrough(values, states, "ro.build.description");
+                }
+            }
+        }
+
         for (String key : new String[]{"ro.build.date", "ro.build.date.utc",
                 "ro.vendor.build.date.utc", "ro.odm.build.date.utc",
                 "ro.system.build.date.utc", "ro.product.build.date.utc",
@@ -131,6 +152,18 @@ public final class AndroidVersionTable {
             }
         }
         return new ProfileSnapshot(values, states, current.partitionPolicies());
+    }
+
+    private static boolean hasToken(String text, String token) {
+        if (text == null || token == null || token.isEmpty()) return false;
+        return Pattern.compile("(?<!\\S)" + Pattern.quote(token) + "(?!\\S)")
+                .matcher(text).find();
+    }
+
+    private static String replaceToken(String text, String oldToken, String newToken) {
+        return Pattern.compile("(?<!\\S)" + Pattern.quote(oldToken) + "(?!\\S)")
+                .matcher(text)
+                .replaceAll(Matcher.quoteReplacement(newToken));
     }
 
     private static void putExact(Map<String, String> values,

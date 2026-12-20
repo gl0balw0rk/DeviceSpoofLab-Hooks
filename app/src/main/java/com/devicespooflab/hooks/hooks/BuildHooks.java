@@ -23,14 +23,18 @@ public class BuildHooks {
                 return;
             }
 
-            spoofBuildFields(buildClass);
+            // Method registration survives a future-schema block. Only field
+            // application is deferred, so a later valid refresh is complete.
+            if (!ConfigManager.isConfigWriteBlocked()) spoofBuildFields(buildClass);
             hookGetSerial(buildClass);
             hookGetRadioVersion(buildClass);
             hookBuildGetString(buildClass);
             hookBuildGetLong(buildClass);
             hookPartitionMethods(lpparam.classLoader);
-            spoofVersionFields(lpparam.classLoader);
-            spoofHttpAgent();
+            if (!ConfigManager.isConfigWriteBlocked()) {
+                spoofVersionFields(lpparam.classLoader);
+                spoofHttpAgent();
+            }
 
             if (ConfigManager.isVerboseLoggingEnabled()) {
                 XposedBridge.log(TAG + ": Successfully spoofed Build static fields and methods");
@@ -42,6 +46,7 @@ public class BuildHooks {
     }
 
     public static void refreshStaticFields(ClassLoader classLoader) {
+        if (ConfigManager.isConfigWriteBlocked()) return;
         try {
             Class<?> buildClass = findBuildClass(classLoader);
             if (buildClass == null) {
@@ -70,6 +75,7 @@ public class BuildHooks {
     }
 
     private static void spoofBuildFields(Class<?> buildClass) {
+        if (ConfigManager.isConfigWriteBlocked()) return;
         setStringField(buildClass, "BOARD", ConfigManager.getBuildBoard());
         setStringField(buildClass, "BOOTLOADER", ConfigManager.getBuildBootloader());
         setStringField(buildClass, "BRAND", ConfigManager.getBuildBrand());
@@ -246,6 +252,7 @@ public class BuildHooks {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (ConfigManager.isConfigWriteBlocked()) return;
                         String v = ConfigManager.getSerial();
                         if (v != null) param.setResult(v);
                     }
@@ -382,6 +389,7 @@ public class BuildHooks {
     }
 
     private static String getPartitionFingerprint(String partitionName) {
+        if (ConfigManager.isConfigWriteBlocked()) return null;
         if (partitionName == null || partitionName.isEmpty()) {
             return ConfigManager.getBuildFingerprint();
         }
