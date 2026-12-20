@@ -182,11 +182,11 @@ public final class RuntimeHooksJvmTest {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         info.totalMem = 1073741824L;
         info.availMem = 268435456L;
-        Long totalKb = ConfigManager.getProfileLong("memory.total_kb");
-        Long availableKb = ConfigManager.getProfileLong("memory.available_kb");
-        require(totalKb != null && availableKb == null,
+        Long totalBytes = ConfigManager.getMemoryTotalBytes();
+        Long availableKb = ConfigManager.getMemoryAvailableKb();
+        require(totalBytes != null && availableKb == null,
                 "exact total/passthrough available state was lost");
-        applyMemory(info, totalKb * 1024L, availableKb);
+        applyMemory(info, totalBytes, availableKb == null ? null : availableKb * 1024L);
         require(info.totalMem == 8589934592L, "exact total was not applied independently");
         require(info.availMem == 268435456L,
                 "passthrough available memory changed without an explicit derivation");
