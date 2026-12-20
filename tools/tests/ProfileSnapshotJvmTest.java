@@ -23,6 +23,7 @@ public final class ProfileSnapshotJvmTest {
         testCycleValidation();
         testAbiAndDateDerivations();
         testUserProfileAllowsPartialCustomConfig();
+        testUserProfileRejectsPresentEmptyValues();
         testNoImplicitOdmDlkmVersionFanout();
         System.out.println("PASS: profile snapshot state, derivation and validation matrix");
     }
@@ -212,6 +213,30 @@ public final class ProfileSnapshotJvmTest {
                         ProfileSnapshotValidator.ValidationMode.USER_PROFILE).isEmpty(),
                 "custom partial profile remains valid without default rehydration");
         System.out.println("PASS: partial custom user profile");
+    }
+
+    private static void testUserProfileRejectsPresentEmptyValues() {
+        String[] keys = {"ro.build.version.release", "ro.build.version.sdk", "ro.product.model"};
+        for (String key : keys) {
+            Map<String, String> values = new HashMap<>();
+            Map<String, PropertyState> states = new HashMap<>();
+            values.put(key, "");
+            states.put(key, PropertyState.exact());
+            ProfileSnapshot profile = new ProfileSnapshot(values, states);
+            require(hasError(ProfileSnapshotValidator.validate(profile,
+                            ProfileSnapshotValidator.ValidationMode.USER_PROFILE), key),
+                    "present exact empty value is rejected for " + key);
+        }
+
+        Map<String, PropertyState> states = new HashMap<>();
+        states.put("ro.build.version.release", PropertyState.passthrough());
+        states.put("ro.build.version.sdk", PropertyState.absent());
+        ProfileSnapshot partial = new ProfileSnapshot(
+                Collections.<String, String>emptyMap(), states);
+        require(ProfileSnapshotValidator.validate(partial,
+                        ProfileSnapshotValidator.ValidationMode.USER_PROFILE).isEmpty(),
+                "absent and passthrough main fields remain valid");
+        System.out.println("PASS: present-empty user fields rejected without requiring absent fields");
     }
 
     private static void testNoImplicitOdmDlkmVersionFanout() {

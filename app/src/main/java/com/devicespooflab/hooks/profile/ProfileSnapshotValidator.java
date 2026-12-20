@@ -8,7 +8,7 @@ import java.util.Map;
 public final class ProfileSnapshotValidator {
     public enum ValidationMode { BUILT_IN_PRESET, USER_PROFILE }
 
-    private static final String[] REQUIRED_BUILT_IN_KEYS = {
+    private static final String[] MAIN_PROFILE_KEYS = {
             "ro.product.brand", "ro.product.manufacturer", "ro.product.model",
             "ro.product.name", "ro.product.device", "ro.product.board",
             "ro.hardware", "ro.board.platform", "ro.build.id",
@@ -51,7 +51,7 @@ public final class ProfileSnapshotValidator {
         }
 
         if (mode == ValidationMode.BUILT_IN_PRESET) {
-            for (String key : REQUIRED_BUILT_IN_KEYS) {
+            for (String key : MAIN_PROFILE_KEYS) {
                 String value = resolved.get(key);
                 if (value == null || value.trim().isEmpty()) {
                     errors.add("required key is empty or unresolved: " + key);
@@ -73,6 +73,15 @@ public final class ProfileSnapshotValidator {
             }
             if (!snapshot.isMainFingerprintCanonical()) {
                 errors.add("ro.build.fingerprint is not canonical for the identity/build");
+            }
+        }
+
+        if (mode == ValidationMode.USER_PROFILE) {
+            for (String key : MAIN_PROFILE_KEYS) {
+                String value = resolved.get(key);
+                if (value != null && value.trim().isEmpty()) {
+                    errors.add(key + " must be non-empty when present in a user profile");
+                }
             }
         }
 
