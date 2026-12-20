@@ -208,7 +208,13 @@ public final class DeviceProfile {
             return PropertyState.derived("build_id_prefix");
         }
         if ("ro.build.version.sdk_full".equals(key)) {
-            if (sdk < 36) return PropertyState.absent();
+            final int effectiveSdk;
+            try {
+                effectiveSdk = Integer.parseInt(expanded.get("ro.build.version.sdk").trim());
+            } catch (NumberFormatException error) {
+                return PropertyState.passthrough();
+            }
+            if (effectiveSdk < 36) return PropertyState.absent();
             return value.isEmpty() ? PropertyState.derived("sdk_full") : PropertyState.exact();
         }
         if ("ro.product.cpu.abilist64".equals(key)) {
@@ -239,7 +245,8 @@ public final class DeviceProfile {
                 && !expanded.get("ro.build.date.utc").isEmpty()) {
             return PropertyState.derived("build_date_utc");
         }
-        if ("ro.build.date.utc".equals(key)
+        if ("ro.build.date.utc".equals(key) || "ro.vendor.build.date.utc".equals(key)
+                || "ro.odm.build.date.utc".equals(key)
                 || "ro.build.host".equals(key) || "ro.build.user".equals(key)
                 || "ro.hardware.gralloc".equals(key) || "ro.hardware.power".equals(key)
                 || "kernel.osrelease".equals(key) || "kernel.version".equals(key)

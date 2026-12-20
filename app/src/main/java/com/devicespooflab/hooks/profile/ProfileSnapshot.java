@@ -91,7 +91,12 @@ public final class ProfileSnapshot {
     public Map<String, String> toLegacyPropertyMap() {
         Map<String, String> out = new LinkedHashMap<>();
         for (String key : states.keySet()) {
-            String value = resolve(key);
+            String value;
+            try {
+                value = resolve(key);
+            } catch (RuntimeException error) {
+                value = null;
+            }
             out.put(key, value == null ? "" : value);
         }
         return out;

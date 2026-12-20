@@ -1,6 +1,8 @@
 package com.devicespooflab.hooks.profile;
 
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
@@ -60,12 +62,23 @@ final class ProfileDerivations {
         String release = snapshot.resolve("ro.build.version.release", visiting);
         String build = snapshot.resolve("ro.build.id", visiting);
         String incremental = snapshot.resolve("ro.build.version.incremental", visiting);
-        if (isEmpty(brand) || isEmpty(name) || isEmpty(device) || isEmpty(release)
-                || isEmpty(build) || isEmpty(incremental)) {
-            throw new IllegalStateException("main_fingerprint inputs are incomplete");
+        List<String> missing = new ArrayList<>();
+        addIfMissing(missing, "ro.product.brand", brand);
+        addIfMissing(missing, "ro.product.name", name);
+        addIfMissing(missing, "ro.product.device", device);
+        addIfMissing(missing, "ro.build.version.release", release);
+        addIfMissing(missing, "ro.build.id", build);
+        addIfMissing(missing, "ro.build.version.incremental", incremental);
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(
+                    "ro.build.fingerprint inputs are incomplete: " + missing);
         }
         return brand + "/" + name + "/" + device + ":" + release + "/" + build
                 + "/" + incremental + ":user/release-keys";
+    }
+
+    private static void addIfMissing(List<String> missing, String key, String value) {
+        if (isEmpty(value)) missing.add(key);
     }
 
     private static String buildDescription(ProfileSnapshot snapshot, Set<String> visiting) {

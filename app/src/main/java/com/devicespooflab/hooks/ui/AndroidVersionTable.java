@@ -122,7 +122,7 @@ public final class AndroidVersionTable {
         out.put("ro.product.build.version.sdk", sdk);
 
         for (String partition : new String[]{
-                "vendor", "vendor_dlkm", "odm", "odm_dlkm", "bootimage", "system_dlkm"}) {
+                "vendor", "vendor_dlkm", "odm", "bootimage", "system_dlkm"}) {
             out.put("ro.%s.build.version.release".replace("%s", partition), release);
             out.put("ro.%s.build.version.release_or_codename".replace("%s", partition), release);
         }

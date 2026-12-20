@@ -1,6 +1,7 @@
 package com.devicespooflab.hooks.profile;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +21,14 @@ public final class ProfileSnapshotValidator {
             "memory.total_kb", "memory.available_kb", "hardware.cpu.cores",
             "battery.capacity_uah", "battery.charge_counter_uah",
             "battery.energy_counter_nwh", "storage.total_bytes",
-            "storage.available_bytes",
+            "storage.available_bytes", "ro.build.date.utc", "ro.vendor.build.date.utc",
+            "ro.odm.build.date.utc", "ro.system.build.date.utc",
+            "ro.product.build.date.utc", "ro.system_ext.build.date.utc",
+            "ro.bootimage.build.date.utc", "ro.vendor_dlkm.build.date.utc",
+            "ro.odm_dlkm.build.date.utc", "ro.system_dlkm.build.date.utc",
+            "ro.product.build.version.sdk", "ro.product.first_api_level",
+            "ro.board.first_api_level", "ro.vendor.api_level", "ro.board.api_level",
+            "ro.build.version.preview_sdk", "ro.product.cpu.pagesize.max",
     };
 
     public static List<String> validate(ProfileSnapshot snapshot) {
@@ -39,7 +47,7 @@ public final class ProfileSnapshotValidator {
             resolved = snapshot.resolvedValues();
         } catch (RuntimeException error) {
             errors.add("profile resolution failed: " + error.getMessage());
-            return errors;
+            resolved = Collections.emptyMap();
         }
 
         if (mode == ValidationMode.BUILT_IN_PRESET) {
@@ -52,7 +60,15 @@ public final class ProfileSnapshotValidator {
             if (!"15".equals(resolved.get("ro.build.version.release"))) {
                 errors.add("ro.build.version.release must be 15 for a built-in preset");
             }
-            if (!"35".equals(resolved.get("ro.build.version.sdk"))) {
+            String builtInSdk = resolved.get("ro.build.version.sdk");
+            boolean sdk35 = false;
+            if (builtInSdk != null) {
+                try {
+                    sdk35 = Integer.parseInt(builtInSdk.trim()) == 35;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (!sdk35) {
                 errors.add("ro.build.version.sdk must be 35 for a built-in preset");
             }
             if (!snapshot.isMainFingerprintCanonical()) {
@@ -81,10 +97,13 @@ public final class ProfileSnapshotValidator {
             }
         }
 
-        boolean hasWidth = isPositive(resolved.get("screen.width"));
-        boolean hasHeight = isPositive(resolved.get("screen.height"));
+        boolean hasWidth = resolved.containsKey("screen.width");
+        boolean hasHeight = resolved.containsKey("screen.height");
         if (hasWidth != hasHeight) {
-            errors.add("screen.width and screen.height must both be positive or both be unset");
+            errors.add("screen.width and screen.height must both be present or both be unset");
+        } else if (hasWidth && (!isPositive(resolved.get("screen.width"))
+                || !isPositive(resolved.get("screen.height")))) {
+            errors.add("screen.width and screen.height must be positive when present");
         }
 
         for (Map.Entry<String, PropertyState.Kind> partition
