@@ -225,7 +225,13 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         showSearchPicker(R.string.device_preset_dialog_title, labels, checkedIdx,
-                index -> applyDeviceProperties(presets.get(index).toProperties()));
+                index -> {
+                    ConfigManager.replaceProfile(presets.get(index).toSnapshot());
+                    schedulePersist();
+                    renderDeviceValue();
+                    androidVersionIdx = AndroidVersionTable.currentIndex();
+                    renderAndroidVersion();
+                });
     }
 
     private void showDeviceEditDialog() {
@@ -277,7 +283,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void applyDeviceProperties(Map<String, String> updates) {
         if (updates.isEmpty()) return;
-        ConfigManager.setProperties(updates);
+        ConfigManager.applyProfileChanges(updates);
         schedulePersist();
         renderDeviceValue();
         androidVersionIdx = AndroidVersionTable.currentIndex();
@@ -311,7 +317,8 @@ public class MainActivity extends AppCompatActivity {
         if (next < 0 || next >= AndroidVersionTable.size()) return;
         androidVersionIdx = next;
         AndroidVersionTable.Entry entry = AndroidVersionTable.get(next);
-        ConfigManager.setProperties(AndroidVersionTable.buildUpdates(entry));
+        ConfigManager.replaceProfile(
+                AndroidVersionTable.withAndroidVersion(ConfigManager.currentProfile(), entry));
         renderAndroidVersion();
         schedulePersist();
     }

@@ -1,5 +1,7 @@
 package com.devicespooflab.hooks.ui;
 
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
+import com.devicespooflab.hooks.profile.PropertyState;
 import com.devicespooflab.hooks.utils.ConfigManager;
 
 import java.util.LinkedHashMap;
@@ -81,6 +83,77 @@ public final class AndroidVersionTable {
             if (ENTRIES[i].sdk == sdk) return i;
         }
         return DEFAULT_INDEX;
+    }
+
+    public static ProfileSnapshot withAndroidVersion(ProfileSnapshot current, Entry entry) {
+        Map<String, String> values = new LinkedHashMap<>(current.values());
+        Map<String, PropertyState> states = new LinkedHashMap<>(current.states());
+
+        putExact(values, states, "ro.build.version.release", entry.release);
+        putExact(values, states, "ro.build.version.release_or_codename", entry.release);
+        putExact(values, states, "ro.build.version.release_or_preview_display", entry.release);
+        putExact(values, states, "ro.build.version.sdk", Integer.toString(entry.sdk));
+        putExact(values, states, "ro.product.build.version.release", entry.release);
+        putExact(values, states, "ro.product.build.version.release_or_codename", entry.release);
+        putExact(values, states, "ro.product.build.version.sdk", Integer.toString(entry.sdk));
+        putExact(values, states, "ro.build.id", entry.buildId);
+        putExact(values, states, "ro.build.display.id", entry.buildId);
+        putExact(values, states, "ro.product.build.id", entry.buildId);
+        putExact(values, states, "ro.build.version.security_patch", entry.securityPatch);
+        putDerived(values, states, "build.id.prefix", "build_id_prefix");
+
+        if (entry.sdk < 36) {
+            putAbsent(values, states, "ro.build.version.sdk_full");
+        } else {
+            String currentFull = current.resolve("ro.build.version.sdk_full");
+            PropertyState fullState = states.get("ro.build.version.sdk_full");
+            boolean exactMinorForSameMajor = fullState != null
+                    && fullState.kind() == PropertyState.Kind.EXACT
+                    && currentFull != null && currentFull.startsWith(entry.sdk + ".");
+            if (!exactMinorForSameMajor) {
+                putDerived(values, states, "ro.build.version.sdk_full", "sdk_full");
+            }
+        }
+
+        if (current.isMainFingerprintCanonical()) {
+            putDerived(values, states, "ro.build.fingerprint", "main_fingerprint");
+        }
+
+        for (String key : new String[]{"ro.build.date", "ro.build.date.utc",
+                "ro.vendor.build.date.utc", "ro.odm.build.date.utc",
+                "ro.build.host", "ro.build.user"}) {
+            PropertyState previous = states.get(key);
+            if (previous != null && previous.kind() != PropertyState.Kind.ABSENT) {
+                putPassthrough(values, states, key);
+            }
+        }
+        return new ProfileSnapshot(values, states, current.partitionPolicies());
+    }
+
+    private static void putExact(Map<String, String> values,
+                                 Map<String, PropertyState> states,
+                                 String key, String value) {
+        values.put(key, value);
+        states.put(key, PropertyState.exact());
+    }
+
+    private static void putDerived(Map<String, String> values,
+                                   Map<String, PropertyState> states,
+                                   String key, String algorithm) {
+        values.remove(key);
+        states.put(key, PropertyState.derived(algorithm));
+    }
+
+    private static void putPassthrough(Map<String, String> values,
+                                       Map<String, PropertyState> states, String key) {
+        values.remove(key);
+        states.put(key, PropertyState.passthrough());
+    }
+
+    private static void putAbsent(Map<String, String> values,
+                                  Map<String, PropertyState> states, String key) {
+        values.remove(key);
+        states.put(key, PropertyState.absent());
     }
 
     // Moves the build to the entry's AOSP base build and patch. The device

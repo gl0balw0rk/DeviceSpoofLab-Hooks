@@ -1786,6 +1786,38 @@ public class ConfigManager {
         allProperties = Collections.unmodifiableMap(updated);
     }
 
+    public static synchronized void replaceProfile(ProfileSnapshot replacement) {
+        List<String> errors = com.devicespooflab.hooks.profile.ProfileSnapshotValidator.validate(
+                replacement,
+                com.devicespooflab.hooks.profile.ProfileSnapshotValidator.ValidationMode.USER_PROFILE);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", errors));
+        }
+
+        ProfileSnapshot current = currentProfile();
+        Map<String, String> updated = new HashMap<>(allProperties == null
+                ? Collections.emptyMap() : allProperties);
+        for (String key : current.profileKeys()) {
+            updated.remove(key);
+            updated.remove(ProfileSnapshot.STATE_PREFIX + key);
+        }
+        for (String partition : current.partitionPolicies().keySet()) {
+            updated.remove(ProfileSnapshot.PARTITION_PREFIX + partition);
+        }
+        updated.putAll(replacement.toPersistedMap());
+        resetCaches();
+        allProperties = Collections.unmodifiableMap(updated);
+    }
+
+    public static synchronized void applyProfileChanges(Map<String, String> changes) {
+        if (changes == null || changes.isEmpty()) return;
+        Map<String, String> updates = new HashMap<>(changes);
+        for (String key : changes.keySet()) {
+            updates.put(ProfileSnapshot.STATE_PREFIX + key, PropertyState.exact().serialize());
+        }
+        setProperties(updates);
+    }
+
     public static String getRawProperty(String key) {
         String v = getConfigValue(key);
         return v == null ? "" : v;
