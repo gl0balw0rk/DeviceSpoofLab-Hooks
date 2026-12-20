@@ -1,20 +1,30 @@
 package com.devicespooflab.hooks;
 
 import android.app.ActivityManager;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.os.BatteryManager;
 import android.util.DisplayMetrics;
+import android.view.Display;
 
 import com.devicespooflab.hooks.hooks.BatteryHooks;
 import com.devicespooflab.hooks.hooks.DisplayHooks;
 import com.devicespooflab.hooks.hooks.HardwareHooks;
 import com.devicespooflab.hooks.hooks.StorageHooks;
 import com.devicespooflab.hooks.hooks.WebViewHooks;
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
 import com.devicespooflab.hooks.utils.ConfigManager;
+import com.devicespooflab.hooks.utils.LegacyProfileSupport;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public final class RuntimeHooksJvmTest {
     private static int passed;
@@ -28,6 +38,12 @@ public final class RuntimeHooksJvmTest {
         run("display and CPU passthrough preserve original values", RuntimeHooksJvmTest::testDisplayAndCpuPassthrough);
         run("exact runtime values are applied", RuntimeHooksJvmTest::testExactRuntimeValues);
         run("exact total with passthrough available preserves original availability", RuntimeHooksJvmTest::testExactTotalWithPassthroughAvailable);
+        run("explicit CPU passthrough cannot use cpuinfo alias", RuntimeHooksJvmTest::testExplicitCpuPassthroughCannotUseAlias);
+        run("hardware runtime callback preserves explicit passthrough", RuntimeHooksJvmTest::testHardwareRuntimeCallbackPreservesPassthrough);
+        run("display Point and Rect callbacks respect partial missing values", RuntimeHooksJvmTest::testDisplayPointAndRectCallbacks);
+        run("exact zero runtime values remain valid", RuntimeHooksJvmTest::testExactZeroRuntimeValues);
+        run("partial WebView screen data disables screen patch", RuntimeHooksJvmTest::testPartialWebViewScreenDisablesPatch);
+        run("legacy cpuinfo alias works only before explicit passthrough", RuntimeHooksJvmTest::testLegacyCpuAlias);
         System.out.println("Runtime hooks result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -37,10 +53,14 @@ public final class RuntimeHooksJvmTest {
         pass(config, "memory.total_kb");
         pass(config, "memory.available_kb");
         setConfig(config);
+        Long total = ConfigManager.getMemoryTotalBytes();
+        Long availableKb = ConfigManager.getMemoryAvailableKb();
+        require(total == null && availableKb == null,
+                "passthrough memory used a historical ConfigManager fallback");
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         info.totalMem = 8589934592L;
         info.availMem = 3221225472L;
-        applyMemory(info, null, null);
+        applyMemory(info, total, availableKb == null ? null : availableKb * 1024L);
         require(info.totalMem == 8589934592L, "total memory changed during passthrough");
         require(info.availMem == 3221225472L, "available memory changed during passthrough");
     }
@@ -123,10 +143,11 @@ public final class RuntimeHooksJvmTest {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         info.totalMem = 1073741824L;
         info.availMem = 268435456L;
-        Long totalKb = ConfigManager.getProfileLong("memory.total_kb");
-        Long availableKb = ConfigManager.getProfileLong("memory.available_kb");
-        require(totalKb != null && availableKb != null, "exact memory did not reach ConfigManager");
-        applyMemory(info, totalKb * 1024L, availableKb * 1024L);
+        Long totalBytes = ConfigManager.getMemoryTotalBytes();
+        Long availableKb = ConfigManager.getMemoryAvailableKb();
+        require(totalBytes != null && availableKb != null,
+                "exact memory did not reach ConfigManager");
+        applyMemory(info, totalBytes, availableKb * 1024L);
         require(info.totalMem == 8589934592L, "exact total memory not applied");
         require(info.availMem == 4294967296L, "exact available memory not applied");
 
@@ -137,6 +158,20 @@ public final class RuntimeHooksJvmTest {
         require(metrics.widthPixels == 1440 && metrics.heightPixels == 3088
                         && metrics.densityDpi == 450,
                 "exact display values not applied");
+
+        XposedHelpers.clearHooksForTest();
+        DisplayHooks.hook(new XC_LoadPackage.LoadPackageParam());
+        Point point = new Point();
+        XC_MethodHook.MethodHookParam pointParam = new XC_MethodHook.MethodHookParam();
+        pointParam.args = new Object[]{point};
+        invokeHook(XposedHelpers.getHookForTest(Display.class, "getRealSize"), pointParam);
+        require(point.x == 1440 && point.y == 3088, "exact Point values not applied");
+
+        XC_MethodHook.MethodHookParam rectParam = new XC_MethodHook.MethodHookParam();
+        invokeHook(XposedHelpers.getHookForTest(
+                Class.forName("android.view.WindowMetrics"), "getBounds"), rectParam);
+        Rect rect = (Rect) rectParam.getResult();
+        require(rect.right == 1440 && rect.bottom == 3088, "exact Rect values not applied");
     }
 
     private static void testExactTotalWithPassthroughAvailable() throws Exception {
@@ -155,6 +190,149 @@ public final class RuntimeHooksJvmTest {
         require(info.totalMem == 8589934592L, "exact total was not applied independently");
         require(info.availMem == 268435456L,
                 "passthrough available memory changed without an explicit derivation");
+    }
+
+    private static void testExplicitCpuPassthroughCannotUseAlias() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        pass(config, "hardware.cpu.cores");
+        exact(config, "cpuinfo.cores", "8");
+        setConfig(config);
+        require(cpuCoreCount() == null,
+                "cpuinfo alias overrode explicit hardware.cpu.cores passthrough");
+        System.out.println("PASS: explicit CPU passthrough cannot use cpuinfo alias");
+    }
+
+    private static void testHardwareRuntimeCallbackPreservesPassthrough() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        pass(config, "hardware.cpu.cores");
+        exact(config, "cpuinfo.cores", "8");
+        setConfig(config);
+        XposedHelpers.clearHooksForTest();
+        HardwareHooks.hook(new XC_LoadPackage.LoadPackageParam());
+        XC_MethodHook hook = XposedHelpers.getHookForTest(Runtime.class, "availableProcessors");
+        require(hook != null, "Runtime availableProcessors hook was not captured");
+        XC_MethodHook.MethodHookParam param = new XC_MethodHook.MethodHookParam();
+        param.setResult(16);
+        invokeHook(hook, param);
+        require(Integer.valueOf(16).equals(param.getResult()),
+                "runtime callback overrode passthrough cores");
+        System.out.println("PASS: hardware runtime callback preserves passthrough");
+    }
+
+    private static void testDisplayPointAndRectCallbacks() throws Exception {
+        String[] missingSize = {"screen.width", "screen.height"};
+        for (String missing : missingSize) {
+            Map<String, String> config = new HashMap<>();
+            exact(config, "screen.width", "1440");
+            exact(config, "screen.height", "3088");
+            pass(config, missing);
+            config.put("hooks.spoof_display", "1");
+            setConfig(config);
+            XposedHelpers.clearHooksForTest();
+            DisplayHooks.hook(new XC_LoadPackage.LoadPackageParam());
+
+            Point point = new Point();
+            point.x = 12;
+            point.y = 34;
+            XC_MethodHook.MethodHookParam pointParam = new XC_MethodHook.MethodHookParam();
+            pointParam.args = new Object[]{point};
+            invokeHook(XposedHelpers.getHookForTest(Display.class, "getRealSize"), pointParam);
+            require(point.x == 12 && point.y == 34,
+                    "Point changed with missing " + missing);
+
+            Rect original = new Rect(1, 2, 3, 4);
+            XC_MethodHook.MethodHookParam rectParam = new XC_MethodHook.MethodHookParam();
+            rectParam.setResult(original);
+            invokeHook(XposedHelpers.getHookForTest(
+                    Class.forName("android.view.WindowMetrics"), "getBounds"), rectParam);
+            require(rectParam.getResult() == original && original.left == 1
+                            && original.top == 2 && original.right == 3 && original.bottom == 4,
+                    "Rect changed with missing " + missing);
+        }
+
+        String[] missingMetrics = {"screen.width", "screen.height", "screen.density"};
+        for (String missing : missingMetrics) {
+            Map<String, String> config = new HashMap<>();
+            exact(config, "screen.width", "1440");
+            exact(config, "screen.height", "3088");
+            exact(config, "screen.density", "450");
+            pass(config, missing);
+            setConfig(config);
+            DisplayMetrics metrics = new DisplayMetrics();
+            metrics.widthPixels = 1080;
+            metrics.heightPixels = 2400;
+            metrics.densityDpi = 420;
+            applyDisplayMetrics(metrics);
+            require(metrics.widthPixels == 1080 && metrics.heightPixels == 2400
+                            && metrics.densityDpi == 420,
+                    "DisplayMetrics changed with missing " + missing);
+        }
+        System.out.println("PASS: display Point, Rect and individual missing metrics");
+    }
+
+    private static void testExactZeroRuntimeValues() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        exact(config, "memory.total_kb", "0");
+        exact(config, "memory.available_kb", "0");
+        exact(config, "battery.charge_counter_uah", "0");
+        exact(config, "storage.total_bytes", "0");
+        exact(config, "storage.available_bytes", "0");
+        setConfig(config);
+        require(Long.valueOf(0).equals(ConfigManager.getMemoryTotalBytes()),
+                "exact zero memory total was discarded");
+        require(Long.valueOf(0).equals(ConfigManager.getMemoryAvailableKb()),
+                "exact zero available memory was discarded");
+        require(Long.valueOf(0).equals(
+                        batteryOverride(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)),
+                "exact zero battery counter was discarded");
+        require(Long.valueOf(0).equals(storageValue(1)), "exact zero storage was discarded");
+        require(buildWebViewScript().contains("var MEMORY = 0;"),
+                "exact zero WebView memory was converted to null");
+        System.out.println("PASS: exact zero runtime values remain valid");
+    }
+
+    private static void testPartialWebViewScreenDisablesPatch() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        exact(config, "screen.width", "1080");
+        pass(config, "screen.height");
+        pass(config, "screen.density");
+        config.put("hooks.spoof_display", "1");
+        setConfig(config);
+        String script = buildWebViewScript();
+        require(script.contains("var SPOOF_SCREEN = false;"),
+                "partial screen data did not disable screen patch");
+        require(script.contains("var SCREEN_H = 0;"),
+                "missing screen height was fabricated");
+        System.out.println("PASS: partial WebView screen data disables patch");
+    }
+
+    private static void testLegacyCpuAlias() throws Exception {
+        Map<String, String> raw = new HashMap<>();
+        raw.put("cpuinfo.cores", "8");
+        ProfileSnapshot unusedDefault = new ProfileSnapshot(
+                Collections.<String, String>emptyMap(), Collections.emptyMap());
+        Map<String, String> normalized = LegacyProfileSupport.normalizeLegacy(
+                raw, unusedDefault, Collections.<String, String>emptyMap());
+        setConfig(normalized);
+        require(Integer.valueOf(8).equals(cpuCoreCount()),
+                "legacy cpuinfo.cores did not populate hardware.cpu.cores");
+
+        Map<String, String> explicit = new HashMap<>();
+        pass(explicit, "hardware.cpu.cores");
+        exact(explicit, "cpuinfo.cores", "8");
+        setConfig(explicit);
+        require(cpuCoreCount() == null,
+                "explicit passthrough was replaced by the legacy alias");
+        System.out.println("PASS: legacy CPU alias preserves explicit passthrough");
+    }
+
+    private static void invokeHook(XC_MethodHook hook, XC_MethodHook.MethodHookParam param)
+            throws Exception {
+        require(hook != null, "missing captured hook");
+        Method method = hook.getClass().getDeclaredMethod("afterHookedMethod",
+                XC_MethodHook.MethodHookParam.class);
+        method.setAccessible(true);
+        method.invoke(hook, param);
     }
 
     private static Integer cpuCoreCount() throws Exception {

@@ -1594,8 +1594,7 @@ public class ConfigManager {
     }
 
     public static Integer getCpuCoreCount() {
-        Integer cores = getProfileInt("hardware.cpu.cores");
-        return cores != null ? cores : getProfileInt("cpuinfo.cores");
+        return getProfileInt("hardware.cpu.cores");
     }
 
     public static String getCpuInfoBogoMips() {

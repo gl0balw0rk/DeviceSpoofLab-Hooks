@@ -152,10 +152,21 @@ STUBS = {
     """,
     "de/robv/android/xposed/XposedHelpers.java": """
         package de.robv.android.xposed;
+        import java.util.HashMap;
+        import java.util.Map;
         public final class XposedHelpers {
-            public static void findAndHookMethod(Class<?> clazz, String name, Object... args) {}
+            private static final Map<String, XC_MethodHook> HOOKS = new HashMap<>();
+            public static void findAndHookMethod(Class<?> clazz, String name, Object... args) {
+                HOOKS.put(clazz.getName() + "." + name, args[args.length - 1] instanceof XC_MethodHook
+                        ? (XC_MethodHook) args[args.length - 1] : null);
+            }
             public static void findAndHookConstructor(Class<?> clazz, Object... args) {}
-            public static Class<?> findClassIfExists(String name, ClassLoader loader) { return null; }
+            public static Class<?> findClassIfExists(String name, ClassLoader loader) {
+                if ("android.view.WindowMetrics".equals(name)) {
+                    try { return Class.forName(name); } catch (ClassNotFoundException error) { return null; }
+                }
+                return null;
+            }
             public static Class<?> findClass(String name, ClassLoader loader) { return null; }
             public static Object callStaticMethod(Class<?> clazz, String name, Object... args) {
                 return null;
@@ -163,6 +174,10 @@ STUBS = {
             public static Object getStaticObjectField(Class<?> clazz, String name) { return null; }
             public static void setAdditionalInstanceField(Object object, String key, Object value) {}
             public static Object getAdditionalInstanceField(Object object, String key) { return null; }
+            public static XC_MethodHook getHookForTest(Class<?> clazz, String name) {
+                return HOOKS.get(clazz.getName() + "." + name);
+            }
+            public static void clearHooksForTest() { HOOKS.clear(); }
         }
     """,
     "android/content/SharedPreferences.java": """

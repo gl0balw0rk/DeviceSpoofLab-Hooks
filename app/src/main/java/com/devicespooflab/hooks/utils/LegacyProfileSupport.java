@@ -72,6 +72,12 @@ public final class LegacyProfileSupport {
             profileValues = new HashMap<>(migrated);
         }
         applyModuleDefaults(profileValues, moduleDefaults);
+        // Preserve the old alias only when there is no explicit hardware value
+        // or passthrough decision. New-schema profiles return earlier.
+        if (!profileValues.containsKey("hardware.cpu.cores")
+                && profileValues.containsKey("cpuinfo.cores")) {
+            profileValues.put("hardware.cpu.cores", profileValues.get("cpuinfo.cores"));
+        }
         return toStatefulConfig(profileValues);
     }
 
