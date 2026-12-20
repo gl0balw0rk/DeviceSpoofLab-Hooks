@@ -37,7 +37,12 @@ public final class DevicePresets {
         JSONArray array = new JSONArray(json);
         List<DeviceProfile> presets = new ArrayList<>();
         for (int i = 0; i < array.length(); i++) {
-            DeviceProfile profile = parse(array.getJSONObject(i));
+            DeviceProfile profile;
+            try {
+                profile = parse(array.getJSONObject(i));
+            } catch (JSONException error) {
+                throw new JSONException("Preset " + i + ": " + error.getMessage());
+            }
             try {
                 List<String> errors = ProfileSnapshotValidator.validate(
                         profile.toSnapshot(),
@@ -90,6 +95,9 @@ public final class DevicePresets {
                 p.props.put(key, props.getString(key));
             }
         }
+        if (o.has("states") && o.optJSONObject("states") == null) {
+            throw new JSONException("states must be an object");
+        }
         JSONObject states = o.optJSONObject("states");
         if (states != null) {
             for (Iterator<String> it = states.keys(); it.hasNext(); ) {
@@ -101,6 +109,9 @@ public final class DevicePresets {
                             + error.getMessage());
                 }
             }
+        }
+        if (o.has("partitions") && o.optJSONObject("partitions") == null) {
+            throw new JSONException("partitions must be an object");
         }
         JSONObject partitions = o.optJSONObject("partitions");
         if (partitions != null) {

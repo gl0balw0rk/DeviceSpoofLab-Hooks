@@ -11,6 +11,7 @@ public final class DevicePresetsJvmTest {
         parseRealJsonMetadata();
         rejectMalformedJson();
         rejectInvalidStateWithContext();
+        rejectMetadataErrorsWithProfileIndex();
         System.out.println("PASS: real DevicePresets org.json parser tests");
     }
 
@@ -63,6 +64,48 @@ public final class DevicePresetsJvmTest {
         }
         require(rejected, "invalid state names its property");
         System.out.println("PASS: invalid state context");
+    }
+
+    private static void rejectMetadataErrorsWithProfileIndex() {
+        String valid = validProfileJson();
+        String invalidState = valid.substring(0, valid.length() - 1)
+                + ",\"states\":{\"memory.total_kb\":\"derived:\"}}";
+        String[] documents = {
+                "[" + valid + "," + invalidState + "]",
+                "[" + valid + ",{\"states\":[]}]",
+                "[" + valid + ",{\"partitions\":\"bad\"}]",
+                "[" + valid + ",{\"states\":{\"memory.total_kb\":1}}]",
+                "[" + valid + ",{\"partitions\":{\"system_dlkm\":\"exact\"}}]",
+        };
+        String[][] expected = {
+                {"Preset 1", "memory.total_kb"},
+                {"Preset 1", "states", "object"},
+                {"Preset 1", "partitions", "object"},
+                {"Preset 1", "memory.total_kb"},
+                {"Preset 1", "system_dlkm"},
+        };
+        for (int i = 0; i < documents.length; i++) {
+            try {
+                DevicePresets.parse(documents[i]);
+                throw new AssertionError("invalid metadata accepted at case " + i);
+            } catch (JSONException error) {
+                for (String fragment : expected[i]) {
+                    require(error.getMessage().contains(fragment),
+                            "error missing " + fragment + ": " + error.getMessage());
+                }
+            }
+        }
+        System.out.println("PASS: metadata errors include profile index and key");
+    }
+
+    private static String validProfileJson() {
+        return "{\"brand\":\"samsung\",\"manufacturer\":\"samsung\",\"model\":\"SM-S918B\","
+                + "\"name\":\"dm3qxxx\",\"device\":\"dm3q\",\"board\":\"kalama\","
+                + "\"hardware\":\"qcom\",\"platform\":\"kalama\","
+                + "\"buildId\":\"AP3A.240905.015.A2\","
+                + "\"incremental\":\"S918BXXU8DYD9\",\"securityPatch\":\"2025-04-01\","
+                + "\"release\":\"15\",\"sdk\":35,"
+                + "\"fingerprint\":\"samsung/dm3qxxx/dm3q:15/AP3A.240905.015.A2/S918BXXU8DYD9:user/release-keys\"}";
     }
 
     private static void require(boolean condition, String message) {
