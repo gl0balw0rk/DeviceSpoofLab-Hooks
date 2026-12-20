@@ -20,6 +20,11 @@ public final class ProfileTransitionJvmTest {
         testAllOrderedTransitions();
         testStateAwareAndroidVersionChange();
         testManualChangeMarksUnknownPropertyExact();
+        testReplacementRecoversFromInvalidPreviousState();
+        testAllBuildDatesAreInvalidated();
+        testInvalidReplacementDoesNotMutateAndGenerationSurvives();
+        testNullManualKeyIsIgnored();
+        testExactSdkMinorSurvivesSameMajor();
         System.out.println("PASS: profile transition, version and manual-edit tests");
     }
 
@@ -105,6 +110,99 @@ public final class ProfileTransitionJvmTest {
                         ProfileSnapshot.STATE_PREFIX + "ro.soc.model")),
                 "manual value marked exact");
         System.out.println("PASS: manual edit marks previously unknown property exact");
+    }
+
+    private static void testReplacementRecoversFromInvalidPreviousState() throws Exception {
+        ProfileSnapshot old = readProfiles().get(0).toSnapshot();
+        Map<String, String> config = new HashMap<>(old.toPersistedMap());
+        config.put("ro.boot.ddr_size", "old-value");
+        config.put(ProfileSnapshot.STATE_PREFIX + "ro.boot.ddr_size", "bogus");
+        setConfig(config);
+        ProfileSnapshot replacement = readProfiles().get(1).toSnapshot();
+        ConfigManager.replaceProfile(replacement);
+        assertCurrentEquals(replacement, "invalid previous state");
+        require(!ConfigManager.getRawProperties().containsKey("ro.boot.ddr_size"),
+                "invalid previous value removed");
+        require(!ConfigManager.getRawProperties().containsKey(
+                        ProfileSnapshot.STATE_PREFIX + "ro.boot.ddr_size"),
+                "invalid previous marker removed");
+        System.out.println("PASS: replacement recovers from invalid previous state");
+    }
+
+    private static void testAllBuildDatesAreInvalidated() {
+        ProfileSnapshot s23 = readProfiles().get(0).toSnapshot();
+        ProfileSnapshot withPartitionDate = withExactProperty(s23,
+                "ro.system.build.date.utc", "1744683569");
+        ProfileSnapshot changed = AndroidVersionTable.withAndroidVersion(
+                withPartitionDate, AndroidVersionTable.get(10));
+        require(changed.resolve("ro.system.build.date.utc") == null,
+                "partition build date from previous build is passthrough");
+        require(changed.states().get("ro.system.build.date.utc").kind()
+                        == PropertyState.Kind.PASSTHROUGH,
+                "partition date state is passthrough");
+        System.out.println("PASS: all supported build dates are invalidated");
+    }
+
+    private static void testInvalidReplacementDoesNotMutateAndGenerationSurvives()
+            throws Exception {
+        ProfileSnapshot current = readProfiles().get(0).toSnapshot();
+        Map<String, String> config = new HashMap<>(current.toPersistedMap());
+        config.put("_generation", "123");
+        setConfig(config);
+        Map<String, String> before = ConfigManager.getRawProperties();
+
+        Map<String, String> values = new HashMap<>();
+        Map<String, PropertyState> states = new HashMap<>();
+        values.put("ro.build.version.release", "");
+        states.put("ro.build.version.release", PropertyState.exact());
+        ProfileSnapshot invalid = new ProfileSnapshot(values, states);
+        boolean rejected = false;
+        try {
+            ConfigManager.replaceProfile(invalid);
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        require(rejected, "invalid replacement rejected");
+        require(before.equals(ConfigManager.getRawProperties()),
+                "invalid replacement leaves current config unchanged");
+
+        ConfigManager.replaceProfile(readProfiles().get(1).toSnapshot());
+        require("123".equals(ConfigManager.getRawProperty("_generation")),
+                "generation survives replacement until publication");
+        System.out.println("PASS: invalid replacement is atomic and generation survives");
+    }
+
+    private static void testNullManualKeyIsIgnored() {
+        Map<String, String> changes = new HashMap<>();
+        changes.put(null, "value");
+        ConfigManager.applyProfileChanges(changes);
+        require(!ConfigManager.getRawProperties().containsKey("_profile.state.null"),
+                "null manual key creates no marker");
+        System.out.println("PASS: null manual key is ignored");
+    }
+
+    private static void testExactSdkMinorSurvivesSameMajor() {
+        ProfileSnapshot s23 = readProfiles().get(0).toSnapshot();
+        AndroidVersionTable.Entry android16 = AndroidVersionTable.get(10);
+        ProfileSnapshot changed = AndroidVersionTable.withAndroidVersion(s23, android16);
+        ProfileSnapshot exactMinor = withExactProperty(changed,
+                "ro.build.version.sdk_full", "36.1");
+        ProfileSnapshot sameMajor = AndroidVersionTable.withAndroidVersion(exactMinor, android16);
+        require("36.1".equals(sameMajor.resolve("ro.build.version.sdk_full")),
+                "exact minor survives same-major version selection");
+        require(sameMajor.states().get("ro.build.version.sdk_full").kind()
+                        == PropertyState.Kind.EXACT,
+                "same-major minor remains exact");
+        System.out.println("PASS: exact SDK minor survives same-major change");
+    }
+
+    private static ProfileSnapshot withExactProperty(ProfileSnapshot source,
+                                                      String key, String value) {
+        Map<String, String> values = new LinkedHashMap<>(source.values());
+        Map<String, PropertyState> states = new LinkedHashMap<>(source.states());
+        values.put(key, value);
+        states.put(key, PropertyState.exact());
+        return new ProfileSnapshot(values, states, source.partitionPolicies());
     }
 
     private static ProfileSnapshot withExactMainFingerprint(ProfileSnapshot source, String value) {

@@ -1804,6 +1804,16 @@ public class ConfigManager {
         for (String partition : current.partitionPolicies().keySet()) {
             updated.remove(ProfileSnapshot.PARTITION_PREFIX + partition);
         }
+        // A malformed previous marker must not survive merely because its
+        // snapshot could not be parsed. Remove its original value as well.
+        for (String key : new HashSet<>(updated.keySet())) {
+            if (key.startsWith(ProfileSnapshot.STATE_PREFIX)) {
+                updated.remove(key);
+                updated.remove(key.substring(ProfileSnapshot.STATE_PREFIX.length()));
+            } else if (key.startsWith(ProfileSnapshot.PARTITION_PREFIX)) {
+                updated.remove(key);
+            }
+        }
         updated.putAll(replacement.toPersistedMap());
         resetCaches();
         allProperties = Collections.unmodifiableMap(updated);
@@ -1813,6 +1823,7 @@ public class ConfigManager {
         if (changes == null || changes.isEmpty()) return;
         Map<String, String> updates = new HashMap<>(changes);
         for (String key : changes.keySet()) {
+            if (key == null) continue;
             updates.put(ProfileSnapshot.STATE_PREFIX + key, PropertyState.exact().serialize());
         }
         setProperties(updates);

@@ -121,7 +121,10 @@ public final class AndroidVersionTable {
 
         for (String key : new String[]{"ro.build.date", "ro.build.date.utc",
                 "ro.vendor.build.date.utc", "ro.odm.build.date.utc",
-                "ro.build.host", "ro.build.user"}) {
+                "ro.system.build.date.utc", "ro.product.build.date.utc",
+                "ro.system_ext.build.date.utc", "ro.bootimage.build.date.utc",
+                "ro.vendor_dlkm.build.date.utc", "ro.odm_dlkm.build.date.utc",
+                "ro.system_dlkm.build.date.utc", "ro.build.host", "ro.build.user"}) {
             PropertyState previous = states.get(key);
             if (previous != null && previous.kind() != PropertyState.Kind.ABSENT) {
                 putPassthrough(values, states, key);
