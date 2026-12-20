@@ -1281,8 +1281,7 @@ public class ConfigManager {
         for (Map.Entry<String, String> entry : profile.resolvedValues().entrySet()) {
             String key = entry.getKey();
             if (isInternalKey(key)) continue;
-            String identifier = IdentifierRegistry.identifierForKey(key);
-            if (identifier != null && !isIdentifierEnabled(identifier)) continue;
+            if (!isPropertyEnabled(key)) continue;
             if (isSuppressedKey(key)) continue;
             out.put(key, entry.getValue());
         }
@@ -1291,8 +1290,7 @@ public class ConfigManager {
         for (Map.Entry<String, String> entry : props.entrySet()) {
             String key = entry.getKey();
             if (profile.states().containsKey(key) || isInternalKey(key)) continue;
-            String identifier = IdentifierRegistry.identifierForKey(key);
-            if (identifier != null && !isIdentifierEnabled(identifier)) continue;
+            if (!isPropertyEnabled(key)) continue;
             if (isSuppressedKey(key)) continue;
             String value = entry.getValue();
             if (value != null && !value.isEmpty()) out.put(key, value);
@@ -1336,6 +1334,23 @@ public class ConfigManager {
         return ("ro.product.cpu.abi".equals(key) || isAbiListKey(key)) && isAbiSpoofSuppressed();
     }
 
+    private static boolean isPropertyEnabled(String key) {
+        String identifier = IdentifierRegistry.identifierForKey(key);
+        if (identifier != null) return isIdentifierEnabled(identifier);
+        if ("ro.bootloader".equals(key)) return isIdentifierEnabled("bootloader");
+        if (key.endsWith("build.fingerprint")) return isIdentifierEnabled("build_fingerprint");
+        if (key.endsWith("build.id") || key.endsWith("build.display.id")) {
+            return isIdentifierEnabled("build_id");
+        }
+        if (key.endsWith("build.version.incremental")) {
+            return isIdentifierEnabled("build_incremental");
+        }
+        if (key.endsWith("build.version.security_patch")) {
+            return isIdentifierEnabled("security_patch");
+        }
+        return true;
+    }
+
     private static void putIfNonEmpty(Map<String, String> out, String key, String value) {
         if (value != null && !value.isEmpty()) {
             out.put(key, value);
@@ -1344,6 +1359,9 @@ public class ConfigManager {
 
     private static void putResolvedProfileValue(Map<String, String> out, String key,
                                                  String legacyValue) {
+        // A null legacy value represents an opt-out/unavailable special. Never
+        // bypass that decision by resolving a stored profile state afterward.
+        if (legacyValue == null) return;
         ProfileSnapshot profile = currentProfile();
         if (!profile.states().containsKey(key)) {
             putIfNonEmpty(out, key, legacyValue);

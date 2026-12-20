@@ -31,6 +31,7 @@ public final class NativeStateJvmTest {
         require(!absent.contains("ro.test.host"), "passthrough entered absent set");
         require(!absent.contains("ro.test.empty"), "exact empty entered absent set");
         testDerivedMaskedAndSerialTransport();
+        testDisabledSpecialsAreNotReintroduced();
         System.out.println("PASS: Java native transport preserves exact-empty and separates absent");
     }
 
@@ -88,6 +89,39 @@ public final class NativeStateJvmTest {
                 "masked passthrough became absent");
         require(absent.contains("ro.test.collision"), "collision absent state missing");
         System.out.println("PASS: derived, masked and serial transport states");
+    }
+
+    private static void testDisabledSpecialsAreNotReintroduced() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        exact(config, "ro.serialno", "serial-exact");
+        exact(config, "ro.boot.serialno", "");
+        exact(config, "ro.product.brand", "samsung");
+        exact(config, "ro.product.name", "dm3qxxx");
+        exact(config, "ro.product.device", "dm3q");
+        exact(config, "ro.build.version.release", "15");
+        exact(config, "ro.build.id", "AP3A.240905.015.A2");
+        exact(config, "ro.build.version.incremental", "S918BXXU8DYD9");
+        derived(config, "ro.build.fingerprint", "main_fingerprint");
+        exact(config, "ro.build.display.id", "AP3A.240905.015.A2");
+        exact(config, "ro.bootloader", "S918BXXU8DYD9");
+        config.put("enabled.serial", "0");
+        config.put("enabled.build_fingerprint", "0");
+        config.put("enabled.build_id", "0");
+        config.put("enabled.build_incremental", "0");
+        config.put("enabled.bootloader", "0");
+        setConfig(config);
+
+        Map<String, String> properties = ConfigManager.getAllSpoofedProperties();
+        String[] disabledKeys = {
+                "ro.serialno", "ro.boot.serialno", "ro.build.fingerprint",
+                "ro.build.id", "ro.build.display.id", "ro.build.version.incremental",
+                "ro.bootloader",
+        };
+        for (String key : disabledKeys) {
+            require(!properties.containsKey(key),
+                    "disabled special was reintroduced: " + key + ": " + properties);
+        }
+        System.out.println("PASS: disabled serial/build specials are not reintroduced");
     }
 
     private static void exact(Map<String, String> config, String key, String value) {
