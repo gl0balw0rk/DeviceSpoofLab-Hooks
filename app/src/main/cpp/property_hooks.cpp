@@ -69,7 +69,10 @@ const prop_info* MakeSynthetic(const char* name) {
 }
 
 int my_sp_get(const char* name, char* value) {
-    if (ClassifyProperty(name) == PropertyPresence::ABSENT) return 0;
+    if (ClassifyProperty(name) == PropertyPresence::ABSENT) {
+        if (value != nullptr) value[0] = '\0';
+        return 0;
+    }
     std::string spoofed;
     if (LookupProperty(name, spoofed)) {
         size_t n = spoofed.size();

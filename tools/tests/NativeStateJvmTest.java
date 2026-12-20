@@ -30,7 +30,77 @@ public final class NativeStateJvmTest {
         require(absent.contains("ro.test.absent"), "absent key missing from native set");
         require(!absent.contains("ro.test.host"), "passthrough entered absent set");
         require(!absent.contains("ro.test.empty"), "exact empty entered absent set");
+        testDerivedMaskedAndSerialTransport();
         System.out.println("PASS: Java native transport preserves exact-empty and separates absent");
+    }
+
+    private static void testDerivedMaskedAndSerialTransport() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        exact(config, "ro.product.brand", "samsung");
+        exact(config, "ro.product.name", "dm3qxxx");
+        exact(config, "ro.product.device", "dm3q");
+        exact(config, "ro.build.version.release", "15");
+        exact(config, "ro.build.id", "AP3A.240905.015.A2");
+        exact(config, "ro.build.version.incremental", "S918BXXU8DYD9");
+        derived(config, "ro.build.fingerprint", "main_fingerprint");
+        derived(config, "ro.build.description", "build_description");
+        derived(config, "ro.system.build.fingerprint", "partition_fingerprint");
+        exact(config, "ro.hardware.egl", "adreno");
+        derived(config, "ro.hardware.vulkan", "vulkan_from_egl");
+
+        exact(config, "gsm.version.baseband", "modem-exact");
+        exact(config, "ro.boot.product.hardware.sku", "");
+        pass(config, "ro.boot.hardware.sku");
+        exact(config, "ro.serialno", "");
+        exact(config, "ro.boot.serialno", "");
+        config.put("ro.test.collision", "must-not-be-used");
+        config.put("_profile.state.ro.test.collision", "absent");
+        setConfig(config);
+
+        Map<String, String> properties = ConfigManager.getAllSpoofedProperties();
+        require(properties.containsKey("ro.build.description")
+                        && properties.get("ro.build.description").startsWith("dm3qxxx-user 15"),
+                "derived build description missing from native map: " + properties);
+        require("adreno".equals(properties.get("ro.hardware.vulkan")),
+                "derived Vulkan missing from native map");
+        require(properties.containsKey("ro.system.build.fingerprint")
+                        && properties.get("ro.system.build.fingerprint").contains("dm3q:15/"),
+                "derived partition fingerprint missing from native map");
+        require("modem-exact".equals(properties.get("gsm.version.baseband")),
+                "exact masked baseband missing from native map");
+        require(properties.containsKey("ro.boot.product.hardware.sku")
+                        && properties.get("ro.boot.product.hardware.sku").isEmpty(),
+                "exact-empty masked property missing");
+        require(properties.containsKey("ro.serialno")
+                        && properties.get("ro.serialno").isEmpty()
+                        && properties.containsKey("ro.boot.serialno")
+                        && properties.get("ro.boot.serialno").isEmpty(),
+                "serial generated value overwrote exact-empty");
+        require(!properties.containsKey("ro.test.collision"),
+                "absent collision value reached native map");
+
+        Set<String> absent = ConfigManager.getAbsentProfileKeys();
+        require(!absent.contains("gsm.version.baseband"),
+                "exact masked baseband became absent");
+        require(!absent.contains("ro.boot.product.hardware.sku"),
+                "exact-empty masked property became absent");
+        require(!absent.contains("ro.boot.hardware.sku"),
+                "masked passthrough became absent");
+        require(absent.contains("ro.test.collision"), "collision absent state missing");
+        System.out.println("PASS: derived, masked and serial transport states");
+    }
+
+    private static void exact(Map<String, String> config, String key, String value) {
+        config.put(key, value);
+        config.put("_profile.state." + key, "exact");
+    }
+
+    private static void derived(Map<String, String> config, String key, String algorithm) {
+        config.put("_profile.state." + key, "derived:" + algorithm);
+    }
+
+    private static void pass(Map<String, String> config, String key) {
+        config.put("_profile.state." + key, "passthrough");
     }
 
     private static void setConfig(Map<String, String> config) throws Exception {

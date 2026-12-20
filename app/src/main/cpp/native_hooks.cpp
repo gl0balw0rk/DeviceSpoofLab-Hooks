@@ -100,6 +100,9 @@ Java_com_devicespooflab_hooks_NativeHooks_nativeInstall(
     std::unordered_set<std::string> absent;
     if (!ReadJavaMap(env, java_props, tmp) || !ReadJavaMap(env, java_settings, settings)
             || !ReadJavaStringArray(env, java_absent, absent)) {
+        // Keep the documented -1 return contract instead of leaking a pending
+        // JNI exception to the Java caller after a failed conversion.
+        if (env->ExceptionCheck()) env->ExceptionClear();
         DS_LOGE("nativeInstall: failed to read Java state");
         g_installed = false;
         return -1;

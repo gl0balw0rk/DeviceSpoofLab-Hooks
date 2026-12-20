@@ -1266,59 +1266,52 @@ public class ConfigManager {
             "ro.odm.product.cpu.abilist32"};
 
     // What a native property read is answered with: real property names only,
-    // never the module's own settings. An empty value reads as unset.
+    // never the module's own settings. Exact-empty remains a value; absent is
+    // transported separately and passthrough is omitted.
     public static HashMap<String, String> getAllSpoofedProperties() {
         Map<String, String> props = allProperties;
         if (props == null) {
             init();
             props = allProperties;
         }
-        HashMap<String, String> out = new HashMap<>(props.size() + 8);
         ProfileSnapshot profile = currentProfile();
-        for (Map.Entry<String, String> e : props.entrySet()) {
-            String key = e.getKey();
-            String v = e.getValue();
+        HashMap<String, String> out = new HashMap<>();
+
+        // The snapshot is authoritative for every exact/derived profile value.
+        for (Map.Entry<String, String> entry : profile.resolvedValues().entrySet()) {
+            String key = entry.getKey();
             if (isInternalKey(key)) continue;
             String identifier = IdentifierRegistry.identifierForKey(key);
             if (identifier != null && !isIdentifierEnabled(identifier)) continue;
             if (isSuppressedKey(key)) continue;
-            if (profile.states().containsKey(key)) {
-                PropertyState state = profile.states().get(key);
-                if (state.kind() == PropertyState.Kind.PASSTHROUGH
-                        || state.kind() == PropertyState.Kind.ABSENT) continue;
-                String resolved = getProfileValue(key);
-                if (resolved != null) out.put(key, resolved);
-            } else if (v != null && !v.isEmpty()) {
-                out.put(key, v);
-            }
+            out.put(key, entry.getValue());
         }
 
-        // Mirror getSystemProperty's special-cased keys so native sees the same answer.
-        String serial = getSerial();
-        if (serial != null && !serial.isEmpty()) {
-            out.put("ro.serialno", serial);
-            out.put("ro.boot.serialno", serial);
+        // Legacy/module values are added only when no explicit profile state exists.
+        for (Map.Entry<String, String> entry : props.entrySet()) {
+            String key = entry.getKey();
+            if (profile.states().containsKey(key) || isInternalKey(key)) continue;
+            String identifier = IdentifierRegistry.identifierForKey(key);
+            if (identifier != null && !isIdentifierEnabled(identifier)) continue;
+            if (isSuppressedKey(key)) continue;
+            String value = entry.getValue();
+            if (value != null && !value.isEmpty()) out.put(key, value);
         }
+
+        putResolvedProfileValue(out, "ro.serialno", getSerial());
+        putResolvedProfileValue(out, "ro.boot.serialno", getSerial());
         putResolvedProfileValue(out, "ro.bootloader", getBuildBootloader());
         putResolvedProfileValue(out, "ro.build.fingerprint", getBuildFingerprint());
         putResolvedProfileValue(out, "ro.build.id", getBuildId());
         putResolvedProfileValue(out, "ro.build.display.id", getBuildDisplay());
         putResolvedProfileValue(out, "ro.build.version.incremental", getBuildVersionIncremental());
 
+        // Legacy derived properties only; explicit profile states were already handled.
         for (String key : DERIVED_KEYS) {
-            if (MASKED_KEYS.contains(key)) continue;
-            if (profile.states().containsKey(key)) {
-                PropertyState state = profile.states().get(key);
-                if (state.kind() == PropertyState.Kind.PASSTHROUGH
-                        || state.kind() == PropertyState.Kind.ABSENT) continue;
-                String resolved = getProfileValue(key);
-                if (resolved != null) out.put(key, resolved);
-            } else {
-                String v = getSystemProperty(key, null);
-                if (v != null) out.put(key, v);
-            }
+            if (MASKED_KEYS.contains(key) || profile.states().containsKey(key)) continue;
+            String value = getSystemProperty(key, null);
+            if (value != null) out.put(key, value);
         }
-
         return out;
     }
 
@@ -1365,12 +1358,17 @@ public class ConfigManager {
 
     public static Set<String> getAbsentProfileKeys() {
         Set<String> out = new HashSet<>();
-        for (Map.Entry<String, PropertyState> entry : currentProfile().states().entrySet()) {
+        ProfileSnapshot profile = currentProfile();
+        for (Map.Entry<String, PropertyState> entry : profile.states().entrySet()) {
             if (entry.getValue().kind() == PropertyState.Kind.ABSENT) {
                 out.add(entry.getKey());
             }
         }
-        out.addAll(MASKED_KEYS);
+        // Legacy masks mean unset only when no explicit state says otherwise.
+        for (String key : MASKED_KEYS) {
+            if (profile.states().containsKey(key)) continue;
+            if (getRawProperty(key).isEmpty()) out.add(key);
+        }
         return out;
     }
 
