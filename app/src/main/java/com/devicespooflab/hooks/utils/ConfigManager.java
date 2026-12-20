@@ -1,5 +1,8 @@
 package com.devicespooflab.hooks.utils;
 
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
+import com.devicespooflab.hooks.profile.PropertyState;
+import com.devicespooflab.hooks.ui.DeviceProfile;
 import com.devicespooflab.hooks.ui.IdentifierRegistry;
 
 import java.io.BufferedReader;
@@ -20,25 +23,28 @@ import java.util.Set;
 
 public class ConfigManager {
 
+    // /proc/cpuinfo values captured on a retail SM-S918B (see
+    // docs/device-profiles.md). Board-level Hardware/Revision lines stay blank.
     private static final String DEFAULT_CPUINFO_FEATURES =
             "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp"
-            + " cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 sve"
-            + " asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp sve2 sveaes"
-            + " svepmull svebitperm svesha3 svesm4 flagm2 frint svei8mm svebf16 i8mm"
-            + " bf16 dgh bti";
+            + " cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512"
+            + " asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp flagm2"
+            + " frint i8mm bf16 bti";
 
     private static final String DEFAULT_CPUINFO_PARTS =
-            "0xd05,0xd05,0xd05,0xd05,0xd41,0xd41,0xd44,0xd44";
+            "0xd46,0xd46,0xd46,0xd4d,0xd4d,0xd47,0xd47,0xd4e";
     private static final String DEFAULT_CPUINFO_VARIANTS =
-            "0x1,0x1,0x1,0x1,0x1,0x1,0x1,0x1";
+            "0x1,0x1,0x1,0x1,0x1,0x2,0x2,0x1";
     private static final String DEFAULT_CPUINFO_REVISIONS =
-            "0,0,0,0,0,0,0,0";
+            "1,1,1,0,0,0,0,0";
 
     private static final String[] CONFIG_PATHS = {
         "/data/data/com.devicespooflab.hooks/files/device_profile.conf",
     };
 
     private static volatile Map<String, String> allProperties = null;
+    private static volatile ProfileSnapshot profileSnapshot = null;
+    private static volatile boolean configReadFailed = false;
 
     // Where the live config came from, for the verbose startup line.
     private static volatile String loadSource = "embedded defaults";
@@ -68,7 +74,7 @@ public class ConfigManager {
         if (loaded == null || loaded.isEmpty()) {
             loaded = readConfigFile();
         }
-        fillFromDefaults(loaded);
+        loaded = normalizeLoadedConfig(loaded);
         resetCaches();
         allProperties = Collections.unmodifiableMap(new HashMap<>(loaded));
     }
@@ -150,7 +156,7 @@ public class ConfigManager {
                 Object v = e.getValue();
                 result.put(e.getKey(), v == null ? "" : v.toString());
             }
-            fillFromDefaults(result);
+            result = normalizeLoadedConfig(result);
             resetCaches();
             allProperties = Collections.unmodifiableMap(result);
             loadSource = "RemotePreferences";
@@ -229,6 +235,7 @@ public class ConfigManager {
     }
 
     private static void resetCaches() {
+        profileSnapshot = null;
         cachedIMEI = null;
         cachedMEID = null;
         cachedIMSI = null;
@@ -250,150 +257,222 @@ public class ConfigManager {
         cachedEid = null;
     }
 
-    // Defaults that hold a fact about one exact device or build and that a
-    // config saved by an older version may lack. Such a config can describe
-    // any device, so it gets none of them from the embedded profile: they read
-    // as unset, derived or passed through until the app writes them.
-    private static final Set<String> PROFILE_ONLY_DEFAULTS = new HashSet<>(Arrays.asList(
-            "ro.build.date", "ro.build.date.utc", "ro.vendor.build.date.utc",
-            "ro.build.host", "ro.build.user", "ro.build.version.sdk_full",
-            "ro.product.first_api_level", "gsm.version.baseband",
-            "ro.bootloader", "bootloader.prefix", "kernel.osrelease", "kernel.version"));
-
-    private static void fillFromDefaults(Map<String, String> loaded) {
-        boolean hasProfile = loaded.containsKey("ro.product.model");
-        for (Map.Entry<String, String> e : getEmbeddedDefaults().entrySet()) {
-            if (loaded.containsKey(e.getKey())) continue;
-            if (hasProfile && PROFILE_ONLY_DEFAULTS.contains(e.getKey())) continue;
-            loaded.put(e.getKey(), e.getValue());
-        }
-    }
-
     private static Map<String, String> readConfigFile() {
         Map<String, String> config = new HashMap<>();
+        configReadFailed = false;
 
         for (String configPath : CONFIG_PATHS) {
             File configFile = new File(configPath);
-            if (configFile.exists() && configFile.canRead()) {
-                try (BufferedReader reader = new BufferedReader(new FileReader(configFile))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        line = line.trim();
+            if (!configFile.exists()) continue;
+            if (!configFile.canRead()) {
+                configReadFailed = true;
+                continue;
+            }
+            try (BufferedReader reader = new BufferedReader(new FileReader(configFile))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    line = line.trim();
 
-                        if (line.isEmpty() || line.startsWith("#")) {
-                            continue;
-                        }
-
-                        int equalIndex = line.indexOf('=');
-                        if (equalIndex > 0) {
-                            String key = line.substring(0, equalIndex).trim();
-                            String value = line.substring(equalIndex + 1).trim();
-
-                            if (value.startsWith("\"") && value.endsWith("\"")) {
-                                value = value.substring(1, value.length() - 1);
-                            }
-
-                            config.put(key, value);
-                        }
+                    if (line.isEmpty() || line.startsWith("#")) {
+                        continue;
                     }
-                    loadSource = "config file";
-                    return config;
-                } catch (Exception e) {
-                    android.util.Log.w("DeviceSpoofLab",
-                            "config read failed " + configPath + ": " + e.getMessage());
+
+                    int equalIndex = line.indexOf('=');
+                    if (equalIndex > 0) {
+                        String key = line.substring(0, equalIndex).trim();
+                        String value = line.substring(equalIndex + 1).trim();
+
+                        if (value.startsWith("\"") && value.endsWith("\"")) {
+                            value = value.substring(1, value.length() - 1);
+                        }
+
+                        config.put(key, value);
+                    }
                 }
+                loadSource = "config file";
+                return config;
+            } catch (Exception e) {
+                configReadFailed = true;
+                android.util.Log.w("DeviceSpoofLab",
+                        "config read failed " + configPath + ": " + e.getMessage());
             }
         }
 
-        loadSource = "embedded defaults";
-        return getEmbeddedDefaults();
+        loadSource = configReadFailed ? "unreadable config" : "no config";
+        return config;
+    }
+
+    public static boolean isConfigReadFailed() {
+        return configReadFailed;
+    }
+
+    private static Map<String, String> normalizeLoadedConfig(Map<String, String> loaded) {
+        if (configReadFailed) return new HashMap<>(loaded);
+        try {
+            return LegacyProfileSupport.normalizeLegacy(
+                    loaded, getDefaultProfileSnapshot(), getEmbeddedDefaults());
+        } catch (RuntimeException error) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Profile normalization failed; preserving passthrough: " + error.getMessage());
+            return new HashMap<>(loaded);
+        }
+    }
+
+    private static ProfileSnapshot getDefaultProfileSnapshot() {
+        Map<String, String> defaults = getEmbeddedDefaults();
+        DeviceProfile profile = DeviceProfile.fromProperties(defaults);
+        Map<String, String> expanded = profile.toProperties();
+        for (Map.Entry<String, String> entry : defaults.entrySet()) {
+            String key = entry.getKey();
+            if (LegacyProfileSupport.isModuleSettingKey(key)) continue;
+            String value = entry.getValue();
+            if (!expanded.containsKey(key) || !expanded.get(key).equals(value)) {
+                profile.props.put(key, value);
+            }
+        }
+        return profile.toSnapshot();
+    }
+
+    public static ProfileSnapshot currentProfile() {
+        if (allProperties == null) init();
+        ProfileSnapshot snapshot = profileSnapshot;
+        if (snapshot != null) return snapshot;
+        try {
+            snapshot = ProfileSnapshot.fromPersistedMap(allProperties);
+        } catch (RuntimeException error) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Invalid profile state; using passthrough: " + error.getMessage());
+            snapshot = new ProfileSnapshot(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, PropertyState>emptyMap());
+        }
+        profileSnapshot = snapshot;
+        return snapshot;
+    }
+
+    public static PropertyState getProfileState(String key) {
+        PropertyState state = currentProfile().states().get(key);
+        return state == null ? PropertyState.passthrough() : state;
+    }
+
+    public static String getProfileValue(String key) {
+        try {
+            return currentProfile().resolve(key);
+        } catch (RuntimeException error) {
+            android.util.Log.w("DeviceSpoofLab",
+                    "Profile resolution failed for " + key + ": " + error.getMessage());
+            return null;
+        }
+    }
+
+    public static Long getProfileLong(String key) {
+        PropertyState state = getProfileState(key);
+        if (state.kind() != PropertyState.Kind.EXACT
+                && state.kind() != PropertyState.Kind.DERIVED) {
+            return null;
+        }
+        String value = getProfileValue(key);
+        if (value == null || value.isEmpty()) return null;
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    public static Integer getProfileInt(String key) {
+        Long value = getProfileLong(key);
+        if (value == null || value > Integer.MAX_VALUE || value < Integer.MIN_VALUE) return null;
+        return value.intValue();
     }
 
     private static Map<String, String> getEmbeddedDefaults() {
         Map<String, String> defaults = new HashMap<>();
 
-        defaults.put("ro.product.brand", "google");
-        defaults.put("ro.product.manufacturer", "Google");
-        defaults.put("ro.product.model", "Pixel 7 Pro");
-        defaults.put("ro.product.name", "cheetah");
-        defaults.put("ro.product.device", "cheetah");
-        defaults.put("ro.product.board", "cheetah");
-        defaults.put("ro.hardware", "cheetah");
-        defaults.put("ro.board.platform", "gs201");
+        defaults.put("ro.product.brand", "samsung");
+        defaults.put("ro.product.manufacturer", "samsung");
+        defaults.put("ro.product.model", "SM-S918B");
+        defaults.put("ro.product.name", "dm3qxxx");
+        defaults.put("ro.product.device", "dm3q");
+        defaults.put("ro.product.board", "kalama");
+        defaults.put("ro.hardware", "qcom");
+        defaults.put("ro.board.platform", "kalama");
 
         String[] partitions = {"product", "system", "system_ext", "vendor", "vendor_dlkm", "odm", "bootimage", "system_dlkm"};
         for (String partition : partitions) {
-            defaults.put("ro.product." + partition + ".brand", "google");
-            defaults.put("ro.product." + partition + ".manufacturer", "Google");
-            defaults.put("ro.product." + partition + ".model", "Pixel 7 Pro");
-            defaults.put("ro.product." + partition + ".name", "cheetah");
-            defaults.put("ro.product." + partition + ".device", "cheetah");
+            // Samsung's product/system/system_ext images use the qssi device;
+            // the remaining partitions retain the retail dm3q device.
+            String partitionDevice = "product".equals(partition)
+                    || "system".equals(partition) || "system_ext".equals(partition)
+                    ? "qssi" : "dm3q";
+            defaults.put("ro.product." + partition + ".brand", "samsung");
+            defaults.put("ro.product." + partition + ".manufacturer", "samsung");
+            defaults.put("ro.product." + partition + ".model", "SM-S918B");
+            defaults.put("ro.product." + partition + ".name", "dm3qxxx");
+            defaults.put("ro.product." + partition + ".device", partitionDevice);
         }
-        // Pixels on Android 16 QPR2+ ship a generic system image.
-        defaults.put("ro.product.system.device", "generic");
-        defaults.put("ro.product.system.model", "Generic System");
-        defaults.put("ro.product.system.name", "generic_system_google");
 
-        defaults.put("ro.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.build.id", "BP4A.251205.006");
-        defaults.put("ro.build.display.id", "BP4A.251205.006");
-        defaults.put("ro.build.version.incremental", "14401865");
-        defaults.put("build.id.prefix", "BP4A");
+        defaults.put("ro.build.fingerprint", "samsung/dm3qxxx/dm3q:15/AP3A.240905.015.A2/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.build.id", "AP3A.240905.015.A2");
+        defaults.put("ro.build.display.id", "AP3A.240905.015.A2.S918BXXU8DYD9");
+        defaults.put("ro.build.version.incremental", "S918BXXU8DYD9");
+        defaults.put("build.id.prefix", "AP3A");
         defaults.put("ro.build.type", "user");
         defaults.put("ro.build.tags", "release-keys");
-        defaults.put("ro.build.description", "cheetah-user 16 BP4A.251205.006 14401865 release-keys");
-        defaults.put("ro.build.product", "cheetah");
-        defaults.put("ro.build.device", "cheetah");
-        defaults.put("ro.build.characteristics", "nosdcard");
-        defaults.put("ro.build.flavor", "cheetah-user");
+        defaults.put("ro.build.description", "dm3qxxx-user 15 AP3A.240905.015.A2 S918BXXU8DYD9 release-keys");
+        defaults.put("ro.build.product", "qssi");
+        defaults.put("ro.build.device", "dm3q");
+        defaults.put("ro.build.characteristics", "phone");
+        defaults.put("ro.build.flavor", "dm3qxxx-user");
 
-        defaults.put("ro.build.version.release", "16");
-        defaults.put("ro.build.version.release_or_codename", "16");
-        defaults.put("ro.build.version.release_or_preview_display", "16");
-        defaults.put("ro.build.version.sdk", "36");
+        defaults.put("ro.build.version.release", "15");
+        defaults.put("ro.build.version.release_or_codename", "15");
+        defaults.put("ro.build.version.release_or_preview_display", "15");
+        defaults.put("ro.build.version.sdk", "35");
         defaults.put("ro.build.version.codename", "REL");
-        defaults.put("ro.build.version.security_patch", "2025-12-05");
-        defaults.put("ro.build.version.sdk_full", "36.1");
-        defaults.put("ro.build.date", "Fri Nov  7 12:51:59 UTC 2025");
-        defaults.put("ro.build.date.utc", "1762519919");
-        // Blank = same as ro.build.date.utc.
-        defaults.put("ro.vendor.build.date.utc", "");
-        defaults.put("ro.build.host", "5e9b4618686f");
-        defaults.put("ro.build.user", "android-build");
+        defaults.put("ro.build.version.base_os", "");
+        defaults.put("ro.build.version.security_patch", "2025-04-01");
+        defaults.put("ro.build.version.sdk_full", "");
+        defaults.put("ro.build.date", "Tue Apr 15 11:19:29 KST 2025");
+        defaults.put("ro.build.date.utc", "1744683569");
+        defaults.put("ro.vendor.build.date.utc", "1744683815");
+        defaults.put("ro.build.host", "21DJFC15");
+        defaults.put("ro.build.user", "dpi");
         defaults.put("ro.product.first_api_level", "33");
 
-        defaults.put("ro.product.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.product.build.id", "BP4A.251205.006");
+        defaults.put("ro.product.build.fingerprint", "samsung/dm3qxxx/qssi:15/AP3A.240905.015.A2/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.product.build.id", "AP3A.240905.015.A2");
         defaults.put("ro.product.build.tags", "release-keys");
         defaults.put("ro.product.build.type", "user");
-        defaults.put("ro.product.build.version.incremental", "14401865");
-        defaults.put("ro.product.build.version.release", "16");
-        defaults.put("ro.product.build.version.release_or_codename", "16");
-        defaults.put("ro.product.build.version.sdk", "36");
+        defaults.put("ro.product.build.version.incremental", "S918BXXU8DYD9");
+        defaults.put("ro.product.build.version.release", "15");
+        defaults.put("ro.product.build.version.release_or_codename", "15");
+        defaults.put("ro.product.build.version.sdk", "35");
 
-        defaults.put("ro.system.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.system_ext.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.vendor.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.odm.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.bootimage.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.system_dlkm.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
-        defaults.put("ro.vendor_dlkm.build.fingerprint", "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys");
+        defaults.put("ro.system.build.fingerprint", "samsung/dm3qxxx/qssi:15/AP3A.240905.015.A2/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.system_ext.build.fingerprint", "samsung/dm3qxxx/qssi:15/AP3A.240905.015.A2/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.vendor.build.fingerprint", "samsung/dm3qxxx/dm3q:13/TP1A.220624.014/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.odm.build.fingerprint", "samsung/dm3qxxx/dm3q:13/TP1A.220624.014/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.bootimage.build.fingerprint", "samsung/dm3qxxx/dm3q:13/TP1A.220624.014/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.system_dlkm.build.fingerprint", "samsung/dm3qxxx/dm3q:13/TP1A.220624.014/S918BXXU8DYD9:user/release-keys");
+        defaults.put("ro.vendor_dlkm.build.fingerprint", "samsung/dm3qxxx/dm3q:13/TP1A.220624.014/S918BXXU8DYD9:user/release-keys");
 
-        defaults.put("ro.vendor.build.version.release", "16");
-        defaults.put("ro.vendor.build.version.release_or_codename", "16");
-        defaults.put("ro.vendor_dlkm.build.version.release", "16");
-        defaults.put("ro.vendor_dlkm.build.version.release_or_codename", "16");
-        defaults.put("ro.odm.build.version.release", "16");
-        defaults.put("ro.odm.build.version.release_or_codename", "16");
-        defaults.put("ro.bootimage.build.version.release", "16");
-        defaults.put("ro.bootimage.build.version.release_or_codename", "16");
-        defaults.put("ro.system_dlkm.build.version.release", "16");
-        defaults.put("ro.system_dlkm.build.version.release_or_codename", "16");
+        // GRF keeps these partitions on their original Android 13 release.
+        defaults.put("ro.vendor.build.version.release", "13");
+        defaults.put("ro.vendor.build.version.release_or_codename", "13");
+        defaults.put("ro.vendor_dlkm.build.version.release", "13");
+        defaults.put("ro.vendor_dlkm.build.version.release_or_codename", "13");
+        defaults.put("ro.odm.build.version.release", "13");
+        defaults.put("ro.odm.build.version.release_or_codename", "13");
+        defaults.put("ro.bootimage.build.version.release", "13");
+        defaults.put("ro.bootimage.build.version.release_or_codename", "13");
+        defaults.put("ro.system_dlkm.build.version.release", "13");
+        defaults.put("ro.system_dlkm.build.version.release_or_codename", "13");
 
         defaults.put("ro.debuggable", "0");
         defaults.put("ro.secure", "1");
         defaults.put("ro.adb.secure", "1");
-        defaults.put("ro.build.selinux", "0");
+        defaults.put("ro.build.selinux", "1");
         defaults.put("ro.boot.verifiedbootstate", "green");
         defaults.put("ro.boot.flash.locked", "1");
         defaults.put("ro.boot.vbmeta.device_state", "locked");
@@ -417,18 +496,16 @@ public class ConfigManager {
         defaults.put("ro.boot.qemu.virtiowifi", "0");
         defaults.put("ro.boot.qemu.vsync", "0");
 
-        defaults.put("ro.boot.hardware", "cheetah");
-        defaults.put("ro.boot.hardware.vulkan", "mali");
+        defaults.put("ro.boot.hardware", "qcom");
+        defaults.put("ro.boot.hardware.vulkan", "adreno");
         defaults.put("ro.boot.hardware.gltransport", "");
         defaults.put("ro.boot.mode", "normal");
         defaults.put("ro.product.cpu.abi", "arm64-v8a");
-        // The Pixel 7 Pro is 64-bit only. Blank 64 / 32 lists are taken from
-        // the full list.
-        defaults.put("ro.product.cpu.abilist", "arm64-v8a");
-        defaults.put("ro.product.cpu.abilist64", "");
-        defaults.put("ro.product.cpu.abilist32", "");
+        defaults.put("ro.product.cpu.abilist", "arm64-v8a,armeabi-v7a,armeabi");
+        defaults.put("ro.product.cpu.abilist64", "arm64-v8a");
+        defaults.put("ro.product.cpu.abilist32", "armeabi-v7a,armeabi");
         defaults.put("ro.arch", "arm64");
-        defaults.put("ro.sf.lcd_density", "560");
+        defaults.put("ro.sf.lcd_density", "450");
         defaults.put("ro.treble.enabled", "true");
 
         defaults.put("hardware.cpu.cores", "8");
@@ -440,26 +517,28 @@ public class ConfigManager {
         defaults.put("cpuinfo.variants", DEFAULT_CPUINFO_VARIANTS);
         defaults.put("cpuinfo.parts", DEFAULT_CPUINFO_PARTS);
         defaults.put("cpuinfo.revisions", DEFAULT_CPUINFO_REVISIONS);
-        defaults.put("cpuinfo.hardware", "Cheetah");
-        defaults.put("cpuinfo.revision", "0001");
+        defaults.put("cpuinfo.hardware", "");
+        defaults.put("cpuinfo.revision", "");
 
-        defaults.put("ro.hardware.vulkan", "mali");
-        // Not set on real Pixels; blank = passthrough.
+        defaults.put("ro.hardware.vulkan", "adreno");
+        // Not set on this profile; blank = passthrough.
         defaults.put("ro.hardware.gralloc", "");
         defaults.put("ro.hardware.power", "");
-        defaults.put("ro.hardware.egl", "mali");
-        defaults.put("ro.soc.model", "GS201");
-        defaults.put("ro.soc.manufacturer", "Google");
+        defaults.put("ro.hardware.egl", "adreno");
+        defaults.put("ro.soc.model", "SM8550");
+        defaults.put("ro.soc.manufacturer", "QTI");
         // Blank: Titan M2 for a Google profile on Android 17+, unset otherwise.
         defaults.put("ro.strongbox.manufacturer", "");
         defaults.put("ro.strongbox.model", "");
 
+        // WQHD+ is a supported runtime mode; One UI may default to FHD+.
         defaults.put("screen.width", "1440");
-        defaults.put("screen.height", "3120");
-        defaults.put("screen.density", "560");
+        defaults.put("screen.height", "3088");
+        defaults.put("screen.density", "450");
 
-        defaults.put("memory.total_kb", "12582912");
-        defaults.put("memory.available_kb", "10485760");
+        // No exact MemTotal was found for this multi-SKU build.
+        defaults.put("memory.total_kb", "");
+        defaults.put("memory.available_kb", "");
         // Blank = passthrough: the heap limit the app really runs with.
         defaults.put("memory.class_mb", "");
         defaults.put("memory.large_class_mb", "");
@@ -478,7 +557,8 @@ public class ConfigManager {
         defaults.put("gsm.sim.operator.alpha", "T-Mobile");
         defaults.put("gsm.sim.operator.numeric", "310260");
         defaults.put("gsm.sim.operator.iso-country", "us");
-        defaults.put("gsm.version.baseband", "g5300q-250909-251024-B-14326967");
+        // No exact runtime baseband format was verified for this dual-SIM build.
+        defaults.put("gsm.version.baseband", "");
         // Empty = passthrough; MainActivity seeds a concrete TZ on first launch.
         defaults.put("persist.sys.timezone", "");
         defaults.put("persist.sys.usb.config", "none");
@@ -491,14 +571,14 @@ public class ConfigManager {
         defaults.put("ro.serialno", "");
         defaults.put("ro.boot.serialno", "");
         // Per build, not per device: the bootloader this build ships with.
-        defaults.put("ro.bootloader", "cloudripper-16.4-14097579");
-        defaults.put("bootloader.prefix", "cloudripper-16.4");
+        defaults.put("ro.bootloader", "S918BXXU8DYD9");
+        defaults.put("bootloader.prefix", "");
         defaults.put("ANDROID_ID", "");
 
-        defaults.put("gpu.vendor", "ARM");
-        defaults.put("gpu.renderer", "Mali-G710");
-        defaults.put("gpu.unmasked_vendor", "ARM");
-        defaults.put("gpu.unmasked_renderer", "Mali-G710");
+        defaults.put("gpu.vendor", "Qualcomm");
+        defaults.put("gpu.renderer", "Adreno (TM) 740");
+        defaults.put("gpu.unmasked_vendor", "Qualcomm");
+        defaults.put("gpu.unmasked_renderer", "Adreno (TM) 740");
 
         defaults.put("wifi.mac", "");
         defaults.put("wifi.bssid", "");
@@ -506,16 +586,17 @@ public class ConfigManager {
         defaults.put("bluetooth.mac", "");
         defaults.put("bluetooth.name", "");
 
-        defaults.put("battery.capacity_uah", "5050000");
-        defaults.put("battery.charge_counter_uah", "3800000");
-        defaults.put("battery.energy_counter_nwh", "14250000000");
+        defaults.put("battery.capacity_uah", "5000000");
+        defaults.put("battery.charge_counter_uah", "");
+        defaults.put("battery.energy_counter_nwh", "");
 
-        defaults.put("storage.total_bytes", "137438953472");
-        defaults.put("storage.available_bytes", "84296499200");
+        // The build covers multiple storage SKUs; no exact capacity is asserted.
+        defaults.put("storage.total_bytes", "");
+        defaults.put("storage.available_bytes", "");
 
-        // Blank = passthrough (the phone's own kernel).
-        defaults.put("kernel.osrelease", "6.1.145-android14-11-gc1de4747ac59-ab14219743");
-        defaults.put("kernel.version", "#1 SMP PREEMPT Mon Oct  6 16:50:48 UTC 2025");
+        defaults.put("kernel.osrelease", "5.15.153-android13-8-30958972-abS918BXXU8DYD9");
+        // Blank = passthrough (the phone's own kernel version string).
+        defaults.put("kernel.version", "");
         defaults.put("kernel.hostname", "localhost");
 
         defaults.put("locale.language", "en");
@@ -583,7 +664,7 @@ public class ConfigManager {
         Set<String> emitted = new LinkedHashSet<>();
 
         sb.append("# DeviceSpoofLab-Hooks Auto-Generated Config\n");
-        sb.append("# Default profile: Google Pixel 7 Pro (Android 16)\n");
+        sb.append("# Default profile: Samsung Galaxy S23 Ultra (SM-S918B, Android 15)\n");
         sb.append("# Edit values here to spoof a different Android device profile.\n");
         sb.append("# Blank identifier fields are generated or derived at runtime.\n\n");
 
@@ -1347,7 +1428,7 @@ public class ConfigManager {
         try {
             return Integer.parseInt(sdk);
         } catch (Exception e) {
-            return 36;
+            return 35;
         }
     }
 
@@ -1704,118 +1785,9 @@ public class ConfigManager {
     }
 
     // Every key that spells out the build ID or the incremental.
-    private static final String[] BUILD_STRING_KEYS = {
-            "ro.build.id", "ro.build.display.id", "ro.product.build.id",
-            "ro.build.version.incremental", "ro.product.build.version.incremental",
-            "ro.build.description", "ro.build.fingerprint", "ro.product.build.fingerprint",
-            "ro.system.build.fingerprint", "ro.system_ext.build.fingerprint",
-            "ro.vendor.build.fingerprint", "ro.odm.build.fingerprint",
-            "ro.bootimage.build.fingerprint", "ro.system_dlkm.build.fingerprint",
-            "ro.vendor_dlkm.build.fingerprint"};
-
-    // One-time upgrade of a config saved by 1.1 / 1.2. A value still equal to
-    // an old built-in default moves to today's default; whatever the user
-    // changed stays. The device's own values only move while the profile is
-    // still the default Pixel 7 Pro, and the Android version never changes.
     public static synchronized Map<String, String> getLegacyDefaultUpdates() {
         if (allProperties == null) init();
-        Map<String, String> defaults = getEmbeddedDefaults();
-        Map<String, String> out = new HashMap<>();
-
-        if (isLegacyUserAgent(getRawProperty("webview.user_agent"))) {
-            out.put("webview.user_agent", "");
-        }
-        moveDefault(out, "memory.class_mb", "512", "");
-        moveDefault(out, "memory.large_class_mb", "1024", "");
-        moveDefault(out, "dalvik.vm.heapsize", "576m", "");
-        moveDefault(out, "dalvik.vm.heapgrowthlimit", "256m", "");
-        moveDefault(out, "dalvik.vm.heapmaxfree", "8m", "");
-        moveDefault(out, "dalvik.vm.heapminfree", "512k", "");
-        moveDefault(out, "dalvik.vm.heapstartsize", "8m", "");
-        moveDefault(out, "dalvik.vm.heaptargetutilization", "0.75", "");
-
-        if (!"cheetah".equals(getRawProperty("ro.product.device"))
-                || !"Pixel 7 Pro".equals(getRawProperty("ro.product.model"))) {
-            // Another device: the placeholder kernel just goes.
-            moveDefault(out, "kernel.osrelease", LEGACY_KERNEL_RELEASE, "");
-            moveDefault(out, "kernel.version", LEGACY_KERNEL_VERSION, "");
-            return out;
-        }
-
-        if (getKernelOsRelease().isEmpty() && getKernelVersion().isEmpty()) {
-            out.put("kernel.osrelease", defaults.get("kernel.osrelease"));
-            out.put("kernel.version", defaults.get("kernel.version"));
-        }
-        moveDefault(out, "ro.soc.model", "gs201", "GS201");
-        moveDefault(out, "ro.hardware.gralloc", "gs201", "");
-        moveDefault(out, "ro.hardware.power", "gs201-power", "");
-        moveDefault(out, "ro.sf.lcd_density", "512", "560");
-        moveDefault(out, "screen.density", "512", "560");
-        moveDefault(out, "gpu.renderer", "Mali-G710 MC10", "Mali-G710");
-        moveDefault(out, "gpu.unmasked_renderer", "Mali-G710 MC10", "Mali-G710");
-        moveDefault(out, "ro.product.cpu.abilist", "arm64-v8a,armeabi-v7a,armeabi", "arm64-v8a");
-        moveDefault(out, "ro.product.cpu.abilist64", "arm64-v8a", "");
-        moveDefault(out, "ro.product.cpu.abilist32", "armeabi-v7a,armeabi", "");
-        String bootloaderPrefix = getRawProperty("bootloader.prefix");
-        if ((bootloaderPrefix.isEmpty() || "cheetah-1.2".equals(bootloaderPrefix))
-                && getRawProperty("ro.bootloader").isEmpty()) {
-            out.put("bootloader.prefix", defaults.get("bootloader.prefix"));
-            out.put("ro.bootloader", defaults.get("ro.bootloader"));
-        }
-        // Pixels ship a generic system image from Android 16 on.
-        if (getBuildVersionSdk() >= 36
-                && "cheetah".equals(getRawProperty("ro.product.system.device"))
-                && "cheetah".equals(getRawProperty("ro.product.system.name"))
-                && "Pixel 7 Pro".equals(getRawProperty("ro.product.system.model"))) {
-            for (String key : new String[]{"ro.product.system.device",
-                    "ro.product.system.name", "ro.product.system.model"}) {
-                out.put(key, defaults.get(key));
-            }
-        }
-        fillUnset(out, defaults, "gsm.version.baseband", "ro.product.first_api_level");
-
-        // The 1.2 default build never existed: BP4A.250605.009 isn't a Pixel 7
-        // Pro build, and 12621605 belongs to the Android 15 build 1.1 shipped.
-        String newId = defaults.get("ro.build.id");
-        String newIncremental = defaults.get("ro.build.version.incremental");
-        String id = getRawProperty("ro.build.id");
-        boolean swapId = "BP4A.250605.009".equals(id);
-        boolean swapIncremental = "12621605".equals(getRawProperty("ro.build.version.incremental"))
-                && !"AP4A.241205.013".equals(id);
-        for (String key : BUILD_STRING_KEYS) {
-            String value = getRawProperty(key);
-            String updated = value;
-            if (swapId) updated = updated.replace("BP4A.250605.009", newId);
-            if (swapIncremental) updated = updated.replace("12621605", newIncremental);
-            if (!updated.equals(value)) out.put(key, updated);
-        }
-        if (swapId) {
-            moveDefault(out, "ro.build.version.security_patch", "2025-06-05",
-                    defaults.get("ro.build.version.security_patch"));
-        }
-        // Now the default build: it gets that build's own date, host and user.
-        if ((swapId || newId.equals(id)) && (swapIncremental
-                || newIncremental.equals(getRawProperty("ro.build.version.incremental")))) {
-            fillUnset(out, defaults, "ro.build.date", "ro.build.date.utc", "ro.build.host",
-                    "ro.build.user", "ro.build.version.sdk_full");
-        }
-        return out;
-    }
-
-    private static void moveDefault(Map<String, String> out, String key,
-                                    String oldDefault, String newDefault) {
-        if (oldDefault.equals(getRawProperty(key))) {
-            out.put(key, newDefault);
-        }
-    }
-
-    private static void fillUnset(Map<String, String> out, Map<String, String> defaults,
-                                  String... keys) {
-        for (String key : keys) {
-            if (getRawProperty(key).isEmpty()) {
-                out.put(key, defaults.get(key));
-            }
-        }
+        return LegacyProfileSupport.getLegacyDefaultUpdates(getRawProperties());
     }
 
     public static String getIdentifierValue(String id) {
@@ -1855,7 +1827,7 @@ public class ConfigManager {
         if (loaded == null || loaded.isEmpty()) {
             loaded = readConfigFile();
         }
-        fillFromDefaults(loaded);
+        loaded = normalizeLoadedConfig(loaded);
         resetCaches();
         allProperties = Collections.unmodifiableMap(new HashMap<>(loaded));
     }

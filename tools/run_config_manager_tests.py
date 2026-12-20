@@ -24,6 +24,10 @@ PRODUCTION_SOURCES = [
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "utils" / "RandomGenerator.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "utils" / "LegacyProfileSupport.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "utils" / "LegacyPixelBaseline.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "ui" / "IdentifierRegistry.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "ui" / "AndroidVersionTable.java",
@@ -91,8 +95,16 @@ STUBS = {
         package com.devicespooflab.hooks.utils;
         import android.content.SharedPreferences;
         public final class XposedServiceBridge {
-            public static SharedPreferences getRemotePreferences(String group) { return null; }
-            public static SharedPreferences getRemotePreferencesFresh(String group) { return null; }
+            private static SharedPreferences testRemotePreferences;
+            public static SharedPreferences getRemotePreferences(String group) {
+                return testRemotePreferences;
+            }
+            public static SharedPreferences getRemotePreferencesFresh(String group) {
+                return testRemotePreferences;
+            }
+            public static void setRemotePreferencesForTest(SharedPreferences preferences) {
+                testRemotePreferences = preferences;
+            }
         }
     """,
 }

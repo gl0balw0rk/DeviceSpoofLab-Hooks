@@ -41,7 +41,6 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -89,7 +88,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String VERBOSE_PROPERTY = "debug.verbose";
 
     // Set once the saved config has been moved off the pre-1.3 defaults.
-    private static final String DEFAULTS_MIGRATED_FLAG = "_defaults_v13";
 
     private final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService persistExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -116,9 +114,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         configFile = new File(getFilesDir(), "device_profile.conf");
-        ensureConfigFile();
         ConfigManager.reload();
-        migrateLegacyDefaults();
         populateMissingValues();
         schedulePersist();
 
@@ -732,6 +728,7 @@ public class MainActivity extends AppCompatActivity {
     // RemotePreferences over the writable IXposedService binder. Runs on
     // persistExecutor, so the binder commit stays off the main thread.
     private void doPersist() {
+        if (ConfigManager.isConfigReadFailed()) return;
         try {
             ConfigManager.saveConfig(configFile);
         } catch (IOException e) {
@@ -772,15 +769,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // A config saved by 1.1 / 1.2 still carries that version's defaults. Runs
-    // once; a fresh install has nothing to move and only gets the flag.
-    private void migrateLegacyDefaults() {
-        if ("1".equals(ConfigManager.getRawProperty(DEFAULTS_MIGRATED_FLAG))) return;
-        Map<String, String> updates = ConfigManager.getLegacyDefaultUpdates();
-        updates.put(DEFAULTS_MIGRATED_FLAG, "1");
-        ConfigManager.setProperties(updates);
-    }
-
     private void populateMissingValues() {
         boolean dirty = false;
         for (IdentifierRegistry.Definition d : IdentifierRegistry.all()) {
@@ -795,15 +783,6 @@ public class MainActivity extends AppCompatActivity {
                 ConfigManager.saveConfig(configFile);
             } catch (IOException ignored) {
             }
-        }
-    }
-
-    private void ensureConfigFile() {
-        if (configFile.exists()) return;
-        try (FileOutputStream fos = new FileOutputStream(configFile)) {
-            fos.write(ConfigManager.getDefaultConfigText().getBytes());
-            fos.flush();
-        } catch (IOException ignored) {
         }
     }
 

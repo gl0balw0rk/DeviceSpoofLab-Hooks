@@ -1,0 +1,439 @@
+package com.devicespooflab.hooks;
+
+import com.devicespooflab.hooks.profile.ProfileSnapshot;
+import com.devicespooflab.hooks.profile.PropertyState;
+import com.devicespooflab.hooks.ui.AndroidVersionTable;
+import com.devicespooflab.hooks.ui.DevicePresets;
+import com.devicespooflab.hooks.ui.DeviceProfile;
+import com.devicespooflab.hooks.utils.ConfigManager;
+import com.devicespooflab.hooks.utils.LegacyProfileSupport;
+import com.devicespooflab.hooks.utils.XposedServiceBridge;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
+
+public final class ConfigManagerJvmTest {
+    private static int passed;
+    private static int failed;
+
+    public static void main(String[] args) {
+        run("built-in default is Galaxy S23 Ultra on Android 15",
+                ConfigManagerJvmTest::testBuiltInDefaultIsGalaxyS23Ultra);
+        run("built-in default uses verified Galaxy S23 Ultra CPU data",
+                ConfigManagerJvmTest::testBuiltInDefaultUsesS23CpuData);
+        run("reference config matches every built-in default",
+                ConfigManagerJvmTest::testReferenceConfigMatchesBuiltInDefaults);
+        run("Android version fallback selects SDK 35",
+                ConfigManagerJvmTest::testAndroidVersionFallbackIsSdk35);
+        run("invalid configured SDK falls back to 35",
+                ConfigManagerJvmTest::testInvalidSdkFallsBackTo35);
+        run("legacy Pixel migration keeps historical Pixel values",
+                ConfigManagerJvmTest::testLegacyPixelMigrationUsesHistoricalValues);
+        run("real legacy fixtures never inherit the S23 profile",
+                ConfigManagerJvmTest::testRealLegacyFixturesDoNotInheritS23);
+        run("custom partial config inherits no default device values",
+                ConfigManagerJvmTest::testCustomPartialConfigDoesNotInheritDefaults);
+        run("empty config produces the S23 snapshot",
+                ConfigManagerJvmTest::testEmptyConfigProducesS23Snapshot);
+        run("remote preferences preserve profile state round trip",
+                ConfigManagerJvmTest::testRemotePreferencesStateRoundTrip);
+        run("unreadable config stays passthrough and is not replaced",
+                ConfigManagerJvmTest::testUnreadableConfigStaysPassthrough);
+
+        System.out.println("Result: " + passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+
+    private static void testBuiltInDefaultIsGalaxyS23Ultra() throws Exception {
+        Map<String, String> defaults = embeddedDefaults();
+        assertEquals("samsung", defaults.get("ro.product.brand"), "default brand");
+        assertEquals("SM-S918B", defaults.get("ro.product.model"), "default model");
+        assertEquals("dm3qxxx", defaults.get("ro.product.name"), "default product");
+        assertEquals("dm3q", defaults.get("ro.product.device"), "default device");
+        assertEquals("15", defaults.get("ro.build.version.release"), "default release");
+        assertEquals("35", defaults.get("ro.build.version.sdk"), "default SDK");
+        assertEquals("", defaults.get("ro.build.version.sdk_full"), "Android 15 sdk_full");
+        assertEquals("SM-S918B", defaults.get("ro.product.vendor.model"),
+                "vendor partition model");
+        assertEquals(
+                "samsung/dm3qxxx/dm3q:15/AP3A.240905.015.A2/"
+                        + "S918BXXU8DYD9:user/release-keys",
+                defaults.get("ro.build.fingerprint"),
+                "default fingerprint");
+    }
+
+    private static void testBuiltInDefaultUsesS23CpuData() throws Exception {
+        Map<String, String> defaults = embeddedDefaults();
+        assertEquals("38.40", defaults.get("cpuinfo.bogomips"), "S23 BogoMIPS");
+        assertEquals(
+                "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp"
+                        + " cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp"
+                        + " sha512 asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp"
+                        + " flagm2 frint i8mm bf16 bti",
+                defaults.get("cpuinfo.features"),
+                "S23 CPU features");
+        assertEquals("0x41", defaults.get("cpuinfo.implementer"), "S23 CPU implementer");
+        assertEquals("8", defaults.get("cpuinfo.architecture"), "S23 CPU architecture");
+        assertEquals("0x1,0x1,0x1,0x1,0x1,0x2,0x2,0x1",
+                defaults.get("cpuinfo.variants"), "S23 CPU variants");
+        assertEquals("0xd46,0xd46,0xd46,0xd4d,0xd4d,0xd47,0xd47,0xd4e",
+                defaults.get("cpuinfo.parts"), "S23 CPU parts");
+        assertEquals("1,1,1,0,0,0,0,0",
+                defaults.get("cpuinfo.revisions"), "S23 CPU revisions");
+        assertEquals("", defaults.get("cpuinfo.hardware"),
+                "S23 has no board-level cpuinfo Hardware line");
+        assertEquals("", defaults.get("cpuinfo.revision"),
+                "S23 has no board-level cpuinfo Revision line");
+    }
+
+    private static void testReferenceConfigMatchesBuiltInDefaults() throws Exception {
+        Map<String, String> reference = new HashMap<>();
+        for (String line : Files.readAllLines(Paths.get("device_profile.conf"))) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int separator = trimmed.indexOf('=');
+            if (separator > 0) {
+                reference.put(trimmed.substring(0, separator).trim(),
+                        trimmed.substring(separator + 1).trim());
+            }
+        }
+
+        StringBuilder differences = new StringBuilder();
+        for (Map.Entry<String, String> entry : embeddedDefaults().entrySet()) {
+            String key = entry.getKey();
+            if (!reference.containsKey(key)) {
+                differences.append("missing ").append(key).append("; ");
+            } else if (!entry.getValue().equals(reference.get(key))) {
+                differences.append(key).append(": expected <").append(entry.getValue())
+                        .append("> but was <").append(reference.get(key)).append(">; ");
+            }
+        }
+        if (differences.length() > 0) {
+            throw new AssertionError("reference config differences: " + differences);
+        }
+    }
+
+    private static void testAndroidVersionFallbackIsSdk35() {
+        assertEquals(35, AndroidVersionTable.get(AndroidVersionTable.DEFAULT_INDEX).sdk,
+                "default Android version table entry");
+    }
+
+    private static void testInvalidSdkFallsBackTo35() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        config.put("ro.build.version.sdk", "invalid");
+        setConfig(config);
+        assertEquals(35, ConfigManager.getBuildVersionSdk(), "invalid SDK fallback");
+    }
+
+    private static void testLegacyPixelMigrationUsesHistoricalValues() throws Exception {
+        Map<String, String> config = legacyPixelConfig();
+        setConfig(config);
+
+        Map<String, String> updates = ConfigManager.getLegacyDefaultUpdates();
+        config.putAll(updates);
+
+        assertEquals("BP4A.251205.006", config.get("ro.build.id"),
+                "legacy Pixel build ID");
+        assertEquals("14401865", config.get("ro.build.version.incremental"),
+                "legacy Pixel incremental");
+        assertEquals("2025-12-05", config.get("ro.build.version.security_patch"),
+                "legacy Pixel security patch");
+        assertEquals("36.1", config.get("ro.build.version.sdk_full"),
+                "legacy Pixel sdk_full");
+        assertEquals(
+                "google/cheetah/cheetah:16/BP4A.251205.006/14401865:user/release-keys",
+                config.get("ro.build.fingerprint"),
+                "legacy Pixel fingerprint");
+        assertEquals("Generic System", config.get("ro.product.system.model"),
+                "legacy Pixel system model");
+        assertEquals("generic_system_google", config.get("ro.product.system.name"),
+                "legacy Pixel system product");
+        assertEquals("cloudripper-16.4-14097579", config.get("ro.bootloader"),
+                "legacy Pixel bootloader");
+        assertEquals("g5300q-250909-251024-B-14326967", config.get("gsm.version.baseband"),
+                "legacy Pixel baseband");
+        assertEquals("33", config.get("ro.product.first_api_level"),
+                "legacy Pixel first API level");
+        assertEquals("5e9b4618686f", config.get("ro.build.host"),
+                "legacy Pixel build host");
+    }
+
+    private static void testRealLegacyFixturesDoNotInheritS23() throws Exception {
+        String[] fixtures = {"pixel-v1.1.conf", "pixel-v1.2.conf", "pixel-v1.3.conf"};
+        String[] releases = {"15", "16", "16"};
+        for (int i = 0; i < fixtures.length; i++) {
+            Map<String, String> result = normalizeFixture(fixtures[i]);
+            assertEquals(releases[i], result.get("ro.build.version.release"),
+                    fixtures[i] + " release");
+            assertEquals("1", result.get("_defaults_v13"),
+                    fixtures[i] + " historical migration marker");
+            ProfileSnapshot.fromPersistedMap(result);
+            for (String value : result.values()) {
+                require(!value.contains("SM8550") && !value.contains("Adreno (TM) 740")
+                                && !value.contains("0xd46") && !value.contains("dm3q"),
+                        fixtures[i] + " contains S23 residue: " + value);
+            }
+        }
+        Map<String, String> v11 = normalizeFixture("pixel-v1.1.conf");
+        assertEquals("GS201", v11.get("ro.soc.model"), "v1.1 Pixel SoC baseline");
+        assertEquals("ARM", v11.get("gpu.vendor"), "v1.1 Pixel GPU vendor baseline");
+        assertEquals("Mali-G710", v11.get("gpu.renderer"), "v1.1 Pixel GPU renderer");
+        require(!v11.containsKey("ro.build.date.utc"),
+                "different Pixel build gets no baseline epoch");
+        require(!v11.containsKey("gsm.version.baseband"),
+                "different Pixel build gets no baseline baseband");
+        require(!v11.containsKey("kernel.osrelease"),
+                "different Pixel build gets no baseline kernel");
+        require("absent".equals(v11.get("_profile.state.ro.build.version.sdk_full")),
+                "Android 15 sdk_full is absent, not Pixel 36.1");
+        System.out.println("PASS: real v1.1/v1.2/v1.3 fixtures have no S23 residue");
+    }
+
+    private static void testCustomPartialConfigDoesNotInheritDefaults() throws Exception {
+        Map<String, String> result = normalizeFixture("custom-partial.conf");
+        require(!result.containsKey("ro.soc.model"), "custom SoC remains unknown");
+        require(!result.containsKey("gpu.vendor"), "custom GPU remains unknown");
+        assertEquals("14", result.get("ro.build.version.release"), "custom release preserved");
+        assertEquals("es", result.get("locale.language"), "module setting preserved");
+        require(!ProfileSnapshot.fromPersistedMap(result).states().containsKey("ro.soc.model"),
+                "unknown custom field needs no synthetic ownership marker");
+        setConfig(result);
+        require(ConfigManager.getProfileState("ro.soc.model").kind()
+                        == PropertyState.Kind.PASSTHROUGH,
+                "unknown profile field is passthrough");
+        System.out.println("PASS: custom partial config inherits no default device values");
+    }
+
+    private static void testEmptyConfigProducesS23Snapshot() throws Exception {
+        ProfileSnapshot expected = defaultS23Snapshot();
+        Map<String, String> result = LegacyProfileSupport.normalizeLegacy(
+                new HashMap<>(), expected, embeddedDefaults());
+        ProfileSnapshot actual = ProfileSnapshot.fromPersistedMap(result);
+        require(actual.toPersistedMap().equals(expected.toPersistedMap()),
+                "empty installation must equal the S23 default snapshot");
+        System.out.println("PASS: empty config produces S23 snapshot");
+    }
+
+    private static void testRemotePreferencesStateRoundTrip() throws Exception {
+        ProfileSnapshot original = defaultS23Snapshot();
+        InMemorySharedPreferences remote = new InMemorySharedPreferences();
+        XposedServiceBridge.setRemotePreferencesForTest(remote);
+        try {
+            setConfig(original.toPersistedMap());
+            require(ConfigManager.publishToRemotePreferences(), "remote publish succeeds");
+            require(remote.getAll().containsKey("_profile.state.ro.build.fingerprint"),
+                    "state marker published");
+            setConfig(new HashMap<>());
+            require(ConfigManager.loadFromRemotePreferences(), "remote reload succeeds");
+            ProfileSnapshot restored = ConfigManager.currentProfile();
+            require(restored.states().equals(original.states()),
+                    "remote state round trip");
+            require(restored.values().equals(original.values()),
+                    "remote exact values round trip");
+        } finally {
+            XposedServiceBridge.setRemotePreferencesForTest(null);
+        }
+        System.out.println("PASS: remote preferences preserve profile state");
+    }
+
+    private static void testUnreadableConfigStaysPassthrough() throws Exception {
+        Field flag = ConfigManager.class.getDeclaredField("configReadFailed");
+        flag.setAccessible(true);
+        flag.setBoolean(null, true);
+        try {
+            Method normalize = ConfigManager.class.getDeclaredMethod(
+                    "normalizeLoadedConfig", Map.class);
+            normalize.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<String, String> result = (Map<String, String>) normalize.invoke(
+                    null, new HashMap<String, String>());
+            require(result.isEmpty(), "unreadable config does not become a new S23 install");
+            setConfig(result);
+            require(ConfigManager.currentProfile().profileKeys().isEmpty(),
+                    "unreadable config resolves as passthrough");
+        } finally {
+            flag.setBoolean(null, false);
+        }
+        System.out.println("PASS: unreadable config stays passthrough");
+    }
+
+    private static Map<String, String> normalizeFixture(String name) throws Exception {
+        return LegacyProfileSupport.normalizeLegacy(
+                readFixture(name), defaultS23Snapshot(), embeddedDefaults());
+    }
+
+    private static Map<String, String> readFixture(String name) throws Exception {
+        Map<String, String> values = new HashMap<>();
+        for (String line : Files.readAllLines(Paths.get("tools", "tests", "fixtures", name))) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int separator = trimmed.indexOf('=');
+            if (separator > 0) {
+                values.put(trimmed.substring(0, separator).trim(),
+                        trimmed.substring(separator + 1).trim());
+            }
+        }
+        return values;
+    }
+
+    private static ProfileSnapshot defaultS23Snapshot() throws Exception {
+        String json = new String(Files.readAllBytes(Paths.get(
+                "app", "src", "main", "assets", "device_presets.json")), "UTF-8");
+        return DevicePresets.parse(json).get(0).toSnapshot();
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static final class InMemorySharedPreferences
+            implements android.content.SharedPreferences {
+        private final Map<String, Object> values = new HashMap<>();
+
+        @Override
+        public Map<String, ?> getAll() {
+            return new HashMap<>(values);
+        }
+
+        @Override
+        public String getString(String key, String defaultValue) {
+            Object value = values.get(key);
+            return value instanceof String ? (String) value : defaultValue;
+        }
+
+        @Override
+        public Editor edit() {
+            return new Editor() {
+                private final Map<String, String> pending = new HashMap<>();
+                private boolean clear;
+
+                @Override
+                public Editor clear() {
+                    clear = true;
+                    return this;
+                }
+
+                @Override
+                public Editor putString(String key, String value) {
+                    pending.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public boolean commit() {
+                    if (clear) values.clear();
+                    values.putAll(pending);
+                    return true;
+                }
+            };
+        }
+    }
+
+    private static Map<String, String> legacyPixelConfig() {
+        String oldId = "BP4A.250605.009";
+        String oldIncremental = "12621605";
+        String oldFingerprint = "google/cheetah/cheetah:16/" + oldId + "/"
+                + oldIncremental + ":user/release-keys";
+        Map<String, String> config = new HashMap<>();
+        config.put("ro.product.device", "cheetah");
+        config.put("ro.product.model", "Pixel 7 Pro");
+        config.put("ro.build.version.sdk", "36");
+        config.put("ro.build.id", oldId);
+        config.put("ro.build.display.id", oldId);
+        config.put("ro.product.build.id", oldId);
+        config.put("ro.build.version.incremental", oldIncremental);
+        config.put("ro.product.build.version.incremental", oldIncremental);
+        config.put("ro.build.description",
+                "cheetah-user 16 " + oldId + " " + oldIncremental + " release-keys");
+        config.put("ro.build.version.security_patch", "2025-06-05");
+        config.put("ro.build.version.sdk_full", "");
+        config.put("ro.build.date", "");
+        config.put("ro.build.date.utc", "");
+        config.put("ro.build.host", "");
+        config.put("ro.build.user", "");
+        config.put("ro.product.first_api_level", "");
+        config.put("gsm.version.baseband", "");
+        config.put("ro.bootloader", "");
+        config.put("bootloader.prefix", "cheetah-1.2");
+        config.put("kernel.osrelease", "legacy-kernel");
+        config.put("kernel.version", "legacy-kernel-version");
+        config.put("ro.product.system.device", "cheetah");
+        config.put("ro.product.system.name", "cheetah");
+        config.put("ro.product.system.model", "Pixel 7 Pro");
+        config.put("ro.soc.model", "GS201");
+        config.put("ro.hardware.gralloc", "");
+        config.put("ro.hardware.power", "");
+        config.put("ro.sf.lcd_density", "560");
+        config.put("screen.density", "560");
+        config.put("gpu.renderer", "Mali-G710");
+        config.put("gpu.unmasked_renderer", "Mali-G710");
+        config.put("ro.product.cpu.abilist", "arm64-v8a");
+        config.put("ro.product.cpu.abilist64", "");
+        config.put("ro.product.cpu.abilist32", "");
+        config.put("webview.user_agent", "");
+        config.put("memory.class_mb", "");
+        config.put("memory.large_class_mb", "");
+        config.put("dalvik.vm.heapsize", "");
+        config.put("dalvik.vm.heapgrowthlimit", "");
+        config.put("dalvik.vm.heapmaxfree", "");
+        config.put("dalvik.vm.heapminfree", "");
+        config.put("dalvik.vm.heapstartsize", "");
+        config.put("dalvik.vm.heaptargetutilization", "");
+
+        String[] fingerprintKeys = {
+                "ro.build.fingerprint",
+                "ro.product.build.fingerprint",
+                "ro.system.build.fingerprint",
+                "ro.system_ext.build.fingerprint",
+                "ro.vendor.build.fingerprint",
+                "ro.odm.build.fingerprint",
+                "ro.bootimage.build.fingerprint",
+                "ro.system_dlkm.build.fingerprint",
+                "ro.vendor_dlkm.build.fingerprint",
+        };
+        for (String key : fingerprintKeys) config.put(key, oldFingerprint);
+        return config;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> embeddedDefaults() throws Exception {
+        Method method = ConfigManager.class.getDeclaredMethod("getEmbeddedDefaults");
+        method.setAccessible(true);
+        return (Map<String, String>) method.invoke(null);
+    }
+
+    private static void setConfig(Map<String, String> config) throws Exception {
+        Field field = ConfigManager.class.getDeclaredField("allProperties");
+        field.setAccessible(true);
+        field.set(null, config);
+        Field snapshot = ConfigManager.class.getDeclaredField("profileSnapshot");
+        snapshot.setAccessible(true);
+        snapshot.set(null, null);
+    }
+
+    private static void run(String name, ThrowingRunnable test) {
+        try {
+            test.run();
+            passed++;
+            System.out.println("PASS: " + name);
+        } catch (Throwable error) {
+            failed++;
+            System.out.println("FAIL: " + name + " -> " + error);
+        }
+    }
+
+    private static void assertEquals(Object expected, Object actual, String label) {
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError(
+                    label + ": expected <" + expected + "> but was <" + actual + ">");
+        }
+    }
+
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+}
