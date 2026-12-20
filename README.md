@@ -20,7 +20,7 @@ processes.
 
 ## Built-in device presets
 
-The bundled catalog contains 19 production device profiles, all using Android 15
+The bundled catalog contains 27 production device profiles, all using Android 15
 / SDK 35. The default for new installations and resets is the Samsung Galaxy S23
 Ultra (SM-S918B). This Android 15-only scope applies to the bundled presets, not
 to the host phone requirement or the existing manual Android version selector.

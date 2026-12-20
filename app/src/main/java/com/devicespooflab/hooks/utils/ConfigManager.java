@@ -1826,10 +1826,22 @@ public class ConfigManager {
     }
 
     public static String getGpuVendor() {
+        PropertyState state = getExplicitProfileState("gpu.vendor");
+        if (state != null) {
+            return state.kind() == PropertyState.Kind.EXACT
+                    || state.kind() == PropertyState.Kind.DERIVED
+                    ? getProfileValue("gpu.vendor") : null;
+        }
         return propStringDef("gpu.vendor", "ARM");
     }
 
     public static String getGpuRenderer() {
+        PropertyState state = getExplicitProfileState("gpu.renderer");
+        if (state != null) {
+            return state.kind() == PropertyState.Kind.EXACT
+                    || state.kind() == PropertyState.Kind.DERIVED
+                    ? getProfileValue("gpu.renderer") : null;
+        }
         return propStringDef("gpu.renderer", "Mali-G710");
     }
 

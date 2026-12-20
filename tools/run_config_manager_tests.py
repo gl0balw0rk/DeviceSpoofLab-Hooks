@@ -415,7 +415,7 @@ def main():
             )
             raise SystemExit(result.returncode)
         result = subprocess.run(
-            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.CatalogMetadataJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.RuntimeHooksJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
@@ -445,7 +445,7 @@ def main():
         if result.returncode != 0:
             raise SystemExit(result.returncode)
         result = subprocess.run(
-            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.RuntimeHooksJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.CatalogMetadataJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:

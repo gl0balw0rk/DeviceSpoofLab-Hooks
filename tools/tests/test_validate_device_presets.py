@@ -14,6 +14,17 @@ TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+ADDITIONAL_MODELS = [
+    "BGX5",
+    "SH-53D",
+    "A401KC",
+    "motorola razr 50",
+    "RMX3820",
+    "XQ-DQ72",
+    "A401SH",
+    "2203121C",
+]
+
 EXPECTED_MODELS = [
     "SM-S918B",
     "SM-S921B",
@@ -34,6 +45,14 @@ EXPECTED_MODELS = [
     "motorola edge 60 fusion",
     "A063",
     "XQ-FS54",
+    "BGX5",
+    "SH-53D",
+    "A401KC",
+    "motorola razr 50",
+    "RMX3820",
+    "XQ-DQ72",
+    "A401SH",
+    "2203121C",
 ]
 
 
@@ -101,6 +120,16 @@ class ValidateDevicePresetsTest(unittest.TestCase):
 
     def test_valid_catalog_returns_no_errors(self):
         self.assertEqual([], load_validator().validate_catalog(make_valid_catalog()))
+
+    def test_repository_catalog_contains_eight_additional_models(self):
+        validator = load_validator()
+        with validator.DEFAULT_CATALOG.open(encoding="utf-8") as source:
+            catalog = json.load(source)
+        self.assertEqual(27, len(catalog))
+        self.assertTrue(set(ADDITIONAL_MODELS).issubset(
+            {profile["model"] for profile in catalog}
+        ))
+        self.assertEqual([], validator.validate_catalog(catalog))
 
     def test_missing_model_is_rejected(self):
         catalog = make_valid_catalog()
@@ -237,7 +266,7 @@ class ValidateDevicePresetsTest(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 result = load_validator().main([str(path)])
             self.assertEqual(0, result)
-            self.assertIn("19 Android 15 profiles", stdout.getvalue())
+            self.assertIn("27 Android 15 profiles", stdout.getvalue())
 
     def test_cli_returns_nonzero_for_invalid_catalog(self):
         with tempfile.TemporaryDirectory() as directory:

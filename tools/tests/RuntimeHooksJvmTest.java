@@ -43,6 +43,10 @@ public final class RuntimeHooksJvmTest {
         run("display Point and Rect callbacks respect partial missing values", RuntimeHooksJvmTest::testDisplayPointAndRectCallbacks);
         run("exact zero runtime values remain valid", RuntimeHooksJvmTest::testExactZeroRuntimeValues);
         run("partial WebView screen data disables screen patch", RuntimeHooksJvmTest::testPartialWebViewScreenDisablesPatch);
+        run("GPU passthrough avoids historical WebView fallback", RuntimeHooksJvmTest::testGpuPassthroughAvoidsHistoricalFallback);
+        run("absent GPU avoids historical WebView fallback", RuntimeHooksJvmTest::testAbsentGpuAvoidsHistoricalFallback);
+        run("exact GPU values reach WebView", RuntimeHooksJvmTest::testExactGpuValuesReachWebView);
+        run("unowned legacy GPU fallback remains compatible", RuntimeHooksJvmTest::testLegacyGpuFallbackCompatibility);
         run("legacy cpuinfo alias works only before explicit passthrough", RuntimeHooksJvmTest::testLegacyCpuAlias);
         System.out.println("Runtime hooks result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -333,6 +337,60 @@ public final class RuntimeHooksJvmTest {
                 XC_MethodHook.MethodHookParam.class);
         method.setAccessible(true);
         method.invoke(hook, param);
+    }
+
+    private static void testGpuPassthroughAvoidsHistoricalFallback() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        for (String key : new String[]{"gpu.vendor", "gpu.renderer",
+                "gpu.unmasked_vendor", "gpu.unmasked_renderer"}) {
+            pass(config, key);
+        }
+        setConfig(config);
+        require(ConfigManager.getGpuVendor() == null && ConfigManager.getGpuRenderer() == null,
+                "explicit GPU passthrough resolved through a historical default");
+        String script = buildWebViewScript();
+        require(script.contains("var GPU_VENDOR = \"\";")
+                        && script.contains("var GPU_RENDERER = \"\";"),
+                "WebView GPU passthrough did not produce empty no-op values");
+        require(!script.contains("Mali-G710"),
+                "WebView script contains another device's GPU renderer during passthrough");
+    }
+
+    private static void testAbsentGpuAvoidsHistoricalFallback() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        for (String key : new String[]{"gpu.vendor", "gpu.renderer",
+                "gpu.unmasked_vendor", "gpu.unmasked_renderer"}) {
+            config.put("_profile.state." + key, "absent");
+        }
+        setConfig(config);
+        require(ConfigManager.getGpuVendor() == null && ConfigManager.getGpuRenderer() == null,
+                "absent GPU resolved through a historical default");
+        String script = buildWebViewScript();
+        require(script.contains("var GPU_VENDOR = \"\";")
+                        && script.contains("var GPU_RENDERER = \"\";")
+                        && !script.contains("Mali-G710"),
+                "absent GPU still reaches WebView as another device's renderer");
+    }
+
+    private static void testExactGpuValuesReachWebView() throws Exception {
+        Map<String, String> config = new HashMap<>();
+        exact(config, "gpu.vendor", "Qualcomm");
+        exact(config, "gpu.renderer", "Adreno (TM) 740");
+        setConfig(config);
+        require("Qualcomm".equals(ConfigManager.getGpuVendor())
+                        && "Adreno (TM) 740".equals(ConfigManager.getGpuRenderer()),
+                "exact GPU values did not resolve");
+        String script = buildWebViewScript();
+        require(script.contains("var GPU_VENDOR = \"Qualcomm\";")
+                        && script.contains("var GPU_RENDERER = \"Adreno (TM) 740\";"),
+                "exact GPU values did not reach the real WebView script");
+    }
+
+    private static void testLegacyGpuFallbackCompatibility() throws Exception {
+        setConfig(new HashMap<>());
+        require("ARM".equals(ConfigManager.getGpuVendor())
+                        && "Mali-G710".equals(ConfigManager.getGpuRenderer()),
+                "unowned legacy GPU fallback changed");
     }
 
     private static Integer cpuCoreCount() throws Exception {

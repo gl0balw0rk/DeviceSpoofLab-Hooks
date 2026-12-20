@@ -1,6 +1,6 @@
 # Android 15 device profiles
 
-The built-in catalog contains exactly 19 production Android 15 profiles.
+The built-in catalog contains exactly 27 production Android 15 profiles.
 Every profile has `release: "15"`, `sdk: 35`, an explicit canonical
 fingerprint and a documented build. The machine-readable values used by the
 app live in `app/src/main/assets/device_presets.json`; this document records
@@ -62,6 +62,14 @@ than inferred from a commercial RAM/storage SKU or another device's build.
 | 17 | motorola edge 60 fusion | motorola edge 60 fusion | `scout` | `V2VC35.33-55-5` | `ba384-f96685` | 2025-03-01 |
 | 18 | Nothing Phone (1) | A063 | `Spacewar` | `AQ3A.240929.001` | `2512191652` | 2025-12-01 |
 | 19 | Xperia 1 VII | XQ-FS54 | `XQ-FS` | `71.0.A.2.22` | `071000A002002201750861542` | 2025-04-01 |
+| 20 | Natural AI Phone | BGX5 | `NaturalAIPhone` | `AQ3A.250728.001` | `202603010850` | 2026-01-05 |
+| 21 | AQUOS wish3 | SH-53D | `SH-53D` | `AP3A.240905.015.A2` | `38JP_3_320` | 2026-01-05 |
+| 22 | DIGNO BX3 | A401KC | `KY24L-ST100` | `AP3A.240905.015.A2` | `3.110BX.0226.a` | 2026-04-01 |
+| 23 | motorola razr 50 | motorola razr 50 | `aito` | `V2UCS35.55-108-9-11` | `c90c7-99ce84` | 2026-04-01 |
+| 24 | realme GT5 | RMX3820 | `RE5C33` | `AP3A.240617.008` | `T.1fc6783-2-f6d31` | 2025-09-01 |
+| 25 | Xperia 1 V | XQ-DQ72 | `XQ-DQ72` | `67.2.A.3.163` | `067002A003016300521143226` | 2026-03-01 |
+| 26 | AQUOS R9 | A401SH | `Orga` | `SB65C` | `02.00.15` | 2025-08-01 |
+| 27 | Xiaomi 12S Ultra | 2203121C | `thor` | `AQ3A.250226.002` | `OS3.0.6.0.VLACNXM` | 2026-05-01 |
 
 ## Default and upgrades
 
@@ -1150,3 +1158,157 @@ are not assigned Pixel values such as `Cheetah` or `0001`.
 - **bootloader baseband kernel**
   - [https://xdaforums.com/t/lineageos-build-development-discussion.4747426](https://xdaforums.com/t/lineageos-build-development-discussion.4747426) — Xperia 1 VII (Shimanto, XQ-FS54) bring-up thread explicitly pairs '71.0.A.2.22 (Open Devices Archive posted June 13, 2025)' with 'Current Kernel Version: 6.6.56-aarch64' and Snapdragon 8 Elite.
   - [https://www.reddit.com/r/SonyXperia/comments/1ni9sqk/1_vii_android_16_is_here](https://www.reddit.com/r/SonyXperia/comments/1ni9sqk/1_vii_android_16_is_here) — Real XQ-FS54 user telemetry on 71.0.A.2.76 -> 71.1.A.2.68: 'Baseband still PAKALA_GEN_PACK-1.94596.32. Kernel still 6.6.56 (build date May).' Corroborates deviceinfohw item 127143's modem 'SS.DE.7.0.c3-00012-PAKALA_GEN_PACK-1.94596.32,SS.DE.7.0.c3-00012-PAKALA_GEN_PACK-1.94596.32' and kernel 6.6.56 on Android 15 XQ-FS54.
+
+## Additional source-validated profiles
+
+Profiles 20–27 come from fixed-commit `mouseos/ota-archive` runtime captures.
+Their JSON source files are flat `dict[str, str]` getprop maps. The raw files,
+SHA-256 hashes, key counts and core identity fields were checked independently.
+The per-profile source URLs and hashes below make that evidence reproducible
+without depending on temporary audit files.
+
+Common rules for these eight profiles:
+
+- Every partition uses a `passthrough` policy and only raw-supported identity or
+  build properties become exact `props`. This deliberately prevents any
+  unsupported partition fan-out. Missing evidence never becomes an absence claim.
+- Memory, battery, storage and unresolved `gpu.*` fields are explicit
+  `passthrough`. GPU names are not inferred from commercial SoC specifications or
+  a different build. WebView leaves its GPU patch disabled for those profiles.
+- Screen modes and CPU counts use the exact runtime property when available or
+  the documented model-specific hardware source recorded in the audit.
+- No unit identifiers, SIM/locale customizations, user-selected density,
+  launcher, forced-software-GLES flag or unlocked/AVB state is imported as a
+  device preset value.
+- `ro.build.version.sdk_full` remains absent on Android 15. Kernel banner,
+  bootimage and unobserved DLKM properties remain passthrough unless the exact
+  evidence listed below exists.
+
+### 20. Natural AI Phone (BGX5)
+
+**Build:** `AQ3A.250728.001` / `202603010850`<br>
+**Fingerprint:** `Brain/NaturalAIPhone/NaturalAIPhone:15/AQ3A.250728.001/202603010850:user/release-keys`
+
+- SoftBank Japan retail identity is corroborated by the official Natural AI Phone
+  announcement and update notice. Do not confuse the captured unit's unlocked
+  state or `persist.sys.force_sw_gles=1` with build identity.
+- Product/system/system_ext use the exact `qssi_64` identity. Vendor, ODM and
+  vendor_dlkm retain GRF 14
+  `Brain/NaturalAIPhone/NaturalAIPhone:14/UKQ1.250811.001/ubuntu03010806:user/release-keys`
+  and their own dates/metadata. Bootimage, system_dlkm without an exported
+  fingerprint and odm_dlkm remain passthrough.
+- Source: [fixed-commit BGX5 getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/brain/bgx5/getprop/d32e25bc4e1fb7e4.json),
+  834 keys, SHA-256 `d2be26032184ed0c9460137519b48ae86e98a0bbd75813ac57a24472d34aa1f3`.
+
+### 21. AQUOS wish3 (SH-53D)
+
+**Build:** `AP3A.240905.015.A2` / `38JP_3_320`<br>
+**Fingerprint:** `DOCOMO/SH-53D/SH-53D:15/AP3A.240905.015.A2/38JP_3_320:user/release-keys`
+
+- Docomo JP variant. System/vendor/vendor_dlkm/system_dlkm/odm_dlkm use
+  `SHARP/SX3_00WW/SX3` and incremental `00WW_3_320`, unlike the DOCOMO main
+  identity. Display ID `38JP_3_320`, flavor `SX3_00WW_FIH-user`, build product
+  `SX3` and the distinct partition dates are exact overrides.
+- The Docomo alias is only a four-key stub and supplies no runtime evidence.
+  Bootimage remains passthrough; no RAM value is derived from MTK maximum DRAM.
+- Source: [fixed-commit SH-53D getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/sharp/sh-53d/getprop/1dd916201ba5becb.json),
+  1,551 keys, SHA-256 `9a417dfa46c5e1cb398658ce489c3468d18fff2bc7e74e4e227cb87168f0b2e8`.
+
+### 22. DIGNO BX3 (A401KC)
+
+**Build:** `AP3A.240905.015.A2` / `3.110BX.0226.a`<br>
+**Fingerprint:** `KYOCERA/A401KC/KY24L-ST100:15/AP3A.240905.015.A2/3.110BX.0226.a:user/release-keys`
+
+- SoftBank JP DIGNO BX3. Vendor/ODM and all present DLKM partitions use GRF 13
+  `TP1A.220624.014` / SDK 33, while system/product/system_ext use Android 15.
+  Partition fingerprints use `KY24L-ST100` as their product component.
+- `egl=meow` and `vulkan=mali` are intentionally different. Display ID is
+  `3.110BX`; dates, AVB values and partition incrementals belong only to this
+  build, never to `3.090BX.0204.a`. Bootimage remains passthrough.
+- Source: [fixed-commit A401KC getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/kyocera/a401kc/getprop/013b1933852dd276.json),
+  1,436 keys, SHA-256 `a2d40d3099a6365f513f8ef6f9ceba4ce42905a45a5629f93bed38e0a12f0d57`.
+
+### 23. motorola razr 50
+
+**Build:** `V2UCS35.55-108-9-11` / `c90c7-99ce84`<br>
+**Fingerprint:** `motorola/aito_g_sysjp/aito:15/V2UCS35.55-108-9-11/c90c7-99ce84:user/release-keys`
+
+- Exact SIM-free Japan variant `XT2453-9` / `retjp`, not razr 50s (`XT2453-7`) or
+  Docomo razr 50d. The screen dimensions describe the open main display, not the
+  cover display. DDR capacity is not converted to MemTotal.
+- Product/system/system_ext use `aito_g_sys` with `V2UCS35M...` and incremental
+  `99ce84`. Vendor/ODM/vendor_dlkm/system_dlkm use GRF 14 `aito_g_vext` and
+  incremental `c90c7`. The device is 64-bit only; an empty `abilist32` is exact.
+- `egl=meow` and `vulkan=mali`; bootimage and odm_dlkm remain passthrough.
+- Source: [fixed-commit razr 50 getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/motorola/motorola_razr_50/getprop/aac6e171081d1c21.json),
+  1,738 keys, SHA-256 `0ceadcd8c78efdff6dd3d9478a897c9ed2d6d9fa61fccd5db2d75b1be6e94e0a`.
+
+### 24. realme GT5 (RMX3820)
+
+**Build:** `AP3A.240617.008` / `T.1fc6783-2-f6d31`<br>
+**Fingerprint:** `realme/RMX3820/RE5C33:15/AP3A.240617.008/T.1fc6783-2-f6d31:user/release-keys`
+
+- Realme GT5 150W China (`RE5C33`, project `22635`). The exact high-resolution
+  mode is 1240x2772 at 560 dpi; user-selected density 476 is excluded.
+- Vendor keeps the main-looking Android 15 fingerprint but has exact build ID
+  `TP1A.220905.001`, release/SDK 13/33 and a distinct date. ODM exports its
+  fingerprint, incremental and dates, but not build ID, release or SDK; those
+  unobserved ODM fields remain passthrough. Vendor_dlkm uses
+  `oplus/ossi/ossi:13/TP1A.220905.001/1757666287837:user/release-keys`.
+  System_dlkm is present but has no exported fingerprint and is passthrough.
+- `Q_V1_P14,Q_V1_P14` is retained only as the literal baseband value in this
+  capture, not presented as a real MPSS version. Bootimage/odm_dlkm pass through.
+- Source: [fixed-commit RMX3820 getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/realme/rmx3820/getprop/7e7c2e18e7ac488a.json),
+  1,835 keys, SHA-256 `89c9c211c148c7ce1964c93312df396138dcb3b60c99f94a100e989b903988d3`.
+
+### 25. Xperia 1 V (XQ-DQ72)
+
+**Build:** `67.2.A.3.163` / `067002A003016300521143226`<br>
+**Fingerprint:** `Sony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.163/067002A003016300521143226:user/release-keys`
+
+- Global/Asia dual-SIM variant (`GLOBAL-C2`, `c001526`), not XQ-DQ54/62/44 or the
+  Japanese carrier models. Exact display mode is 1644x3840 at 420 dpi.
+- Post-overlay identities remain XQ-DQ72 except system_ext name
+  `systemext_pdx234_generic` and vendor_dlkm/system_dlkm identity
+  `pdx234/Pdx234`. Product/system_ext fingerprints include YODO while system does
+  not. Vendor/ODM/DLKM retain Android 13 `TKQ1.221114.001` metadata.
+- Bootimage and odm_dlkm remain passthrough. No overlay is canonicalized away.
+- Source: [fixed-commit XQ-DQ72 getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/sony/xq-dq72/getprop/d618dda5d71631c6.json),
+  953 keys, SHA-256 `e5e2aa8c895b4abe41915a59376f3cf4f4e16f13aba9b473c2fc1b71cffc633f`.
+
+### 26. AQUOS R9 (A401SH)
+
+**Build:** `SB65C` / `02.00.15`<br>
+**Fingerprint:** `SG/SGA401SH/Orga:15/SB65C/02.00.15:user/release-keys`
+
+- SoftBank JP AQUOS R9. Product uses `SHARP/Aquos_PEN2/Aquos`, system uses
+  `Android/Aquos/Aquos`, system_ext uses `SHARP/Aquos_Orga/Aquos`, and
+  vendor/ODM/DLKM use `SHARP/Orga/Orga:14/...` with SDK 34 and their own dates.
+- The profile is 64-bit only with exact-empty `abilist32` and baseband
+  `02.00.15,02.00.15`. Build host, baseband, veritymode, AVB and extension values
+  are not copied from the older `02.00.07` capture. User SIM/locale/launcher and
+  USB state are excluded. Bootimage remains passthrough.
+- Source: [fixed-commit A401SH getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/sharp/a401sh/getprop/0c5364108bf9808c.json),
+  981 keys, SHA-256 `973dc339fd1bcfaa881831db5f5652a5825efbae3d06c7ef562d2e934485cc6d`.
+
+### 27. Xiaomi 12S Ultra (2203121C)
+
+**Build:** `AQ3A.250226.002` / `OS3.0.6.0.VLACNXM`<br>
+**Fingerprint:** `Xiaomi/thor/thor:15/AQ3A.250226.002/OS3.0.6.0.VLACNXM:user/release-keys`
+
+- China-only Xiaomi 12S Ultra. `board=thor` and `platform=taro` are preserved;
+  the board is not copied from mondrian. Main metadata uses the exact `missi`
+  build product/flavor/description and CST build date.
+- Product/system/system_ext use their exact miproduct/missi identities. Vendor,
+  ODM and vendor_dlkm retain GRF 12 `SKQ1.230401.001` / SDK 31; vendor security
+  patch is `2026-02-01`, not the main `2026-05-01`.
+- Kernel osrelease `5.10.236-android12-9-00003-gfb24cf99ad97-ab14313284` is named
+  by DirtyFrag#270 for this exact build and corroborated by Device Info HW
+  `item=125216` plus the matching modem row. GPU remains passthrough because the
+  GPU source does not print the incremental. Kernel version, memory,
+  bootimage/system_dlkm/odm_dlkm remain passthrough.
+- Source: [fixed-commit thor getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/xiaomi/2203121c/getprop/d429d48b388218e7.json),
+  1,675 keys, SHA-256 `11554681f7f0da6267776d38d8d5c787b0b339a21f9f530d59e554b52c1f1c38`.
+
+The audit's `candidate compatible` label does not claim an on-device Xposed or
+Vector test. Those runtime checks remain a separate requirement.

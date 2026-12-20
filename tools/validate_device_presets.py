@@ -29,6 +29,14 @@ EXPECTED_MODELS = (
     "motorola edge 60 fusion",
     "A063",
     "XQ-FS54",
+    "BGX5",
+    "SH-53D",
+    "A401KC",
+    "motorola razr 50",
+    "RMX3820",
+    "XQ-DQ72",
+    "A401SH",
+    "2203121C",
 )
 
 REQUIRED_FIELDS = (

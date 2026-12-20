@@ -45,6 +45,10 @@ public final class CatalogMetadataJvmTest {
                 CatalogMetadataJvmTest::testDirectBasebandEvidence);
         run("documented exact-empty values remain exact",
                 CatalogMetadataJvmTest::testExactEmptyBaseOs);
+        run("eight additional profiles have verified core identity and build",
+                CatalogMetadataJvmTest::testAdditionalProfileCore);
+        run("additional profiles preserve verified GRF variants and unresolved states",
+                CatalogMetadataJvmTest::testAdditionalProfileEvidence);
 
         System.out.println("Catalog metadata result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -271,6 +275,151 @@ public final class CatalogMetadataJvmTest {
             require(!snapshot.resolvedValues().containsKey(key),
                     "unknown field was synthesized for " + model + ": " + key);
         }
+    }
+
+    private static void testAdditionalProfileCore() {
+        require(profiles.size() == 27,
+                "catalog must contain 27 profiles, got " + profiles.size());
+        String[][] expected = {
+                {"BGX5", "NaturalAIPhone", "NaturalAIPhone", "AQ3A.250728.001",
+                        "202603010850", "2026-01-05",
+                        "Brain/NaturalAIPhone/NaturalAIPhone:15/AQ3A.250728.001/202603010850:user/release-keys"},
+                {"SH-53D", "SH-53D", "SH-53D", "AP3A.240905.015.A2",
+                        "38JP_3_320", "2026-01-05",
+                        "DOCOMO/SH-53D/SH-53D:15/AP3A.240905.015.A2/38JP_3_320:user/release-keys"},
+                {"A401KC", "A401KC", "KY24L-ST100", "AP3A.240905.015.A2",
+                        "3.110BX.0226.a", "2026-04-01",
+                        "KYOCERA/A401KC/KY24L-ST100:15/AP3A.240905.015.A2/3.110BX.0226.a:user/release-keys"},
+                {"motorola razr 50", "aito_g_sysjp", "aito", "V2UCS35.55-108-9-11",
+                        "c90c7-99ce84", "2026-04-01",
+                        "motorola/aito_g_sysjp/aito:15/V2UCS35.55-108-9-11/c90c7-99ce84:user/release-keys"},
+                {"RMX3820", "RMX3820", "RE5C33", "AP3A.240617.008",
+                        "T.1fc6783-2-f6d31", "2025-09-01",
+                        "realme/RMX3820/RE5C33:15/AP3A.240617.008/T.1fc6783-2-f6d31:user/release-keys"},
+                {"XQ-DQ72", "XQ-DQ72", "XQ-DQ72", "67.2.A.3.163",
+                        "067002A003016300521143226", "2026-03-01",
+                        "Sony/XQ-DQ72/XQ-DQ72:15/67.2.A.3.163/067002A003016300521143226:user/release-keys"},
+                {"A401SH", "SGA401SH", "Orga", "SB65C",
+                        "02.00.15", "2025-08-01",
+                        "SG/SGA401SH/Orga:15/SB65C/02.00.15:user/release-keys"},
+                {"2203121C", "thor", "thor", "AQ3A.250226.002",
+                        "OS3.0.6.0.VLACNXM", "2026-05-01",
+                        "Xiaomi/thor/thor:15/AQ3A.250226.002/OS3.0.6.0.VLACNXM:user/release-keys"},
+        };
+        for (String[] row : expected) {
+            DeviceProfile profile = byModel(row[0]);
+            require(row[1].equals(profile.name), "name mismatch for " + row[0]);
+            require(row[2].equals(profile.device), "device mismatch for " + row[0]);
+            require(row[3].equals(profile.buildId), "build ID mismatch for " + row[0]);
+            require(row[4].equals(profile.incremental), "incremental mismatch for " + row[0]);
+            require(row[5].equals(profile.securityPatch), "security patch mismatch for " + row[0]);
+            require(row[6].equals(profile.fingerprint), "fingerprint mismatch for " + row[0]);
+            require("15".equals(profile.release) && profile.sdk == 35,
+                    "not Android 15/SDK 35: " + row[0]);
+            require(profile.toSnapshot().isMainFingerprintCanonical(),
+                    "noncanonical main fingerprint for " + row[0]);
+        }
+        for (String excluded : new String[]{"23013PC75G", "25028RN03A", "XIG07"}) {
+            for (DeviceProfile profile : profiles) {
+                require(!excluded.equals(profile.model),
+                        "profile needing more evidence was integrated: " + excluded);
+            }
+        }
+    }
+
+    private static void testAdditionalProfileEvidence() {
+        DeviceProfile bgx5 = byModel("BGX5");
+        assertExact(bgx5, "ro.product.system.name", "qssi_64");
+        assertExact(bgx5, "ro.system.build.fingerprint",
+                "Brain/qssi_64/qssi_64:15/AQ3A.250728.001/202603010850:user/release-keys");
+        assertExact(bgx5, "ro.vendor.build.fingerprint",
+                "Brain/NaturalAIPhone/NaturalAIPhone:14/UKQ1.250811.001/ubuntu03010806:user/release-keys");
+        assertExact(bgx5, "ro.vendor.build.version.release", "14");
+        requireKind(bgx5.toSnapshot(), "ro.bootimage.build.fingerprint",
+                PropertyState.Kind.PASSTHROUGH, "BGX5 bootimage has no evidence");
+
+        DeviceProfile sh53d = byModel("SH-53D");
+        assertExact(sh53d, "ro.product.system.name", "SX3_00WW");
+        assertExact(sh53d, "ro.system.build.fingerprint",
+                "SHARP/SX3_00WW/SX3:15/AP3A.240905.015.A2/00WW_3_320:user/release-keys");
+        assertExact(sh53d, "ro.build.display.id", "38JP_3_320");
+        assertExact(sh53d, "ro.build.flavor", "SX3_00WW_FIH-user");
+        assertExact(sh53d, "ro.vendor.build.date.utc", "1770066779");
+
+        DeviceProfile a401kc = byModel("A401KC");
+        assertExact(a401kc, "ro.vendor.build.fingerprint",
+                "KYOCERA/KY24L-ST100/KY24L-ST100:13/TP1A.220624.014/3.110BX.0226.a:user/release-keys");
+        assertExact(a401kc, "ro.vendor.build.version.release", "13");
+        assertExact(a401kc, "ro.hardware.vulkan", "mali");
+        assertExact(a401kc, "ro.build.display.id", "3.110BX");
+
+        DeviceProfile razr = byModel("motorola razr 50");
+        assertExact(razr, "ro.product.build.fingerprint",
+                "motorola/aito_g_sys/aito:15/V2UCS35M.55-108-9-11/99ce84:user/release-keys");
+        assertExact(razr, "ro.vendor.build.fingerprint",
+                "motorola/aito_g_vext/aito:14/V2UCS35.55-108-9-11/c90c7:user/release-keys");
+        assertExact(razr, "ro.hardware.vulkan", "mali");
+        assertExact(razr, "ro.product.cpu.abilist32", "");
+
+        DeviceProfile realme = byModel("RMX3820");
+        assertExact(realme, "ro.vendor.build.id", "TP1A.220905.001");
+        assertExact(realme, "ro.vendor.build.version.release", "13");
+        assertExact(realme, "ro.vendor_dlkm.build.fingerprint",
+                "oplus/ossi/ossi:13/TP1A.220905.001/1757666287837:user/release-keys");
+        assertExact(realme, "ro.sf.lcd_density", "560");
+
+        DeviceProfile sony = byModel("XQ-DQ72");
+        assertExact(sony, "ro.system.build.fingerprint",
+                "Sony/sssi/qssi:15/AQ3A.240812.002/QSSI-15.1.0-REL-260206-1445:user/release-keys");
+        assertExact(sony, "ro.product.build.fingerprint",
+                "Sony/product_pdx234_generic/qssi:15/AQ3A.240812.002/QSSI-15.1.0-REL-YODO-260206-1445:user/release-keys");
+        assertExact(sony, "ro.product.system_ext.name", "systemext_pdx234_generic");
+        assertExact(sony, "ro.product.vendor_dlkm.model", "Pdx234");
+        assertExact(sony, "ro.product.system_dlkm.name", "pdx234");
+        requireKind(sony.toSnapshot(), "ro.bootimage.build.fingerprint",
+                PropertyState.Kind.PASSTHROUGH, "Sony XQ-DQ72 bootimage has no evidence");
+
+        DeviceProfile a401sh = byModel("A401SH");
+        assertExact(a401sh, "ro.product.build.fingerprint",
+                "SHARP/Aquos_PEN2/Aquos:15/SB65C/02.00.15:user/release-keys");
+        assertExact(a401sh, "ro.system.build.fingerprint",
+                "Android/Aquos/Aquos:15/SB65C/02.00.15:user/release-keys");
+        assertExact(a401sh, "ro.vendor.build.version.release", "14");
+        assertExact(a401sh, "ro.vendor.build.version.sdk", "34");
+        assertExact(a401sh, "gsm.version.baseband", "02.00.15,02.00.15");
+        assertExact(a401sh, "ro.product.cpu.abilist32", "");
+
+        DeviceProfile thor = byModel("2203121C");
+        require("thor".equals(thor.board) && "taro".equals(thor.platform),
+                "thor board/platform were mixed with another model");
+        assertExact(thor, "ro.product.build.fingerprint",
+                "Xiaomi/thor/miproduct:15/AQ3A.250226.002/OS3.0.6.0.VLACNXM:user/release-keys");
+        assertExact(thor, "ro.vendor.build.fingerprint",
+                "Xiaomi/thor/thor:12/SKQ1.230401.001/OS3.0.6.0.VLACNXM:user/release-keys");
+        assertExact(thor, "ro.vendor.build.version.release", "12");
+        assertExact(thor, "ro.vendor.build.version.sdk", "31");
+        assertExact(thor, "ro.vendor.build.security_patch", "2026-02-01");
+        assertExact(thor, "kernel.osrelease",
+                "5.10.236-android12-9-00003-gfb24cf99ad97-ab14313284");
+        for (String key : new String[]{"gpu.vendor", "gpu.renderer",
+                "gpu.unmasked_vendor", "gpu.unmasked_renderer"}) {
+            requireKind(thor.toSnapshot(), key, PropertyState.Kind.PASSTHROUGH,
+                    "thor qualified GPU evidence must not become exact");
+        }
+        for (String key : new String[]{"ro.bootimage.build.fingerprint",
+                "ro.system_dlkm.build.fingerprint", "ro.odm_dlkm.build.fingerprint"}) {
+            requireKind(thor.toSnapshot(), key, PropertyState.Kind.PASSTHROUGH,
+                    "thor missing partition evidence must be passthrough");
+        }
+    }
+
+    private static void assertExact(DeviceProfile profile, String key, String expected) {
+        ProfileSnapshot snapshot = profile.toSnapshot();
+        require(expected.equals(snapshot.resolve(key)),
+                key + " mismatch for " + profile.model + ": expected <" + expected
+                        + "> but was <" + snapshot.resolve(key) + ">");
+        requireKind(snapshot, key, PropertyState.Kind.EXACT,
+                profile.model + " requires exact evidence");
     }
 
     private static void requireKind(ProfileSnapshot snapshot, String key,
