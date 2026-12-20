@@ -5,11 +5,19 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
+import urllib.request
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_SOURCE = ROOT / "tools" / "tests" / "ConfigManagerJvmTest.java"
 SNAPSHOT_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileSnapshotJvmTest.java"
+DEVICE_PRESETS_TEST_SOURCE = ROOT / "tools" / "tests" / "DevicePresetsJvmTest.java"
+ORG_JSON_VERSION = "20250517"
+ORG_JSON_URL = (
+    "https://repo1.maven.org/maven2/org/json/json/"
+    + ORG_JSON_VERSION + "/json-" + ORG_JSON_VERSION + ".jar"
+)
 PRODUCTION_SOURCES = [
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "utils" / "ConfigManager.java",
@@ -21,6 +29,8 @@ PRODUCTION_SOURCES = [
     / "ui" / "AndroidVersionTable.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "ui" / "DeviceProfile.java",
+    ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
+    / "ui" / "DevicePresets.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
     / "profile" / "PropertyState.java",
     ROOT / "app" / "src" / "main" / "java" / "com" / "devicespooflab" / "hooks"
@@ -37,6 +47,20 @@ STUBS = {
         public final class Log {
             public static int i(String tag, String message) { return 0; }
             public static int w(String tag, String message) { return 0; }
+        }
+    """,
+    "android/content/Context.java": """
+        package android.content;
+        public abstract class Context {
+            public android.content.res.AssetManager getAssets() { return null; }
+        }
+    """,
+    "android/content/res/AssetManager.java": """
+        package android.content.res;
+        public class AssetManager {
+            public java.io.InputStream open(String name) throws java.io.IOException {
+                throw new java.io.IOException("test stub");
+            }
         }
     """,
     "android/content/SharedPreferences.java": """
@@ -148,6 +172,22 @@ def write_preset_expansion_test(temporary):
     return source
 
 
+def download_org_json(temporary):
+    request = urllib.request.Request(
+        ORG_JSON_URL, headers={"User-Agent": "DeviceSpoofLab-JVM-Tests"}
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = response.read()
+    if not payload.startswith(b"PK\x03\x04"):
+        raise ValueError("org.json artifact is not a jar")
+    jar_path = temporary / ("json-" + ORG_JSON_VERSION + ".jar")
+    jar_path.write_bytes(payload)
+    with zipfile.ZipFile(jar_path) as jar:
+        if "org/json/JSONObject.class" not in jar.namelist():
+            raise ValueError("org.json JSONObject is missing")
+    return jar_path
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="device-spoof-jvm-tests-") as directory:
         temporary = Path(directory)
@@ -159,6 +199,7 @@ def main():
             stub_sources.append(source)
 
         preset_test = write_preset_expansion_test(temporary)
+        org_json = download_org_json(temporary)
         classes = temporary / "classes"
         classes.mkdir()
         compile_command = [
@@ -166,26 +207,35 @@ def main():
             "--release",
             "8",
             "-Xlint:-options",
+            "-cp",
+            str(org_json),
             "-d",
             str(classes),
             *(str(source) for source in PRODUCTION_SOURCES + stub_sources
-              + [TEST_SOURCE, SNAPSHOT_TEST_SOURCE, preset_test]),
+              + [TEST_SOURCE, SNAPSHOT_TEST_SOURCE, DEVICE_PRESETS_TEST_SOURCE, preset_test]),
         ]
         subprocess.run(compile_command, cwd=ROOT, check=True)
+        runtime_classpath = str(classes) + ":" + str(org_json)
         result = subprocess.run(
-            ["java", "-cp", str(classes), "com.devicespooflab.hooks.ConfigManagerJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ConfigManagerJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
             raise SystemExit(result.returncode)
         result = subprocess.run(
-            ["java", "-cp", str(classes), "com.devicespooflab.hooks.ProfileSnapshotJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.ProfileSnapshotJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
             raise SystemExit(result.returncode)
         result = subprocess.run(
-            ["java", "-cp", str(classes), "com.devicespooflab.hooks.PresetExpansionJvmTest"],
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.DevicePresetsJvmTest"],
+            cwd=ROOT,
+        )
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        result = subprocess.run(
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.PresetExpansionJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
