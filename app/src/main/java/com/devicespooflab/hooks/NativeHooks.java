@@ -4,6 +4,7 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import com.devicespooflab.hooks.utils.ConfigManager;
 
@@ -20,16 +21,18 @@ public final class NativeHooks {
     private NativeHooks() {}
 
     private static native int nativeInstall(HashMap<String, String> props,
-                                            HashMap<String, String> settings);
+                                            HashMap<String, String> settings,
+                                            String[] absent);
 
     private static native int nativeRehook();
 
     private static native String nativeQuery(String key);
 
-    // props: what a property read is answered with (an empty value reads as
-    // unset). settings: the native layer's own knobs, never served as properties.
+    // props contains exact/derived values, including exact-empty. absent contains
+    // properties hidden from the host; passthrough keys occur in neither map.
     public static synchronized boolean tryInstall(Map<String, String> props,
-                                                  Map<String, String> settings) {
+                                                  Map<String, String> settings,
+                                                  Set<String> absent) {
         if (installed) {
             return true;
         }
@@ -37,7 +40,8 @@ public final class NativeHooks {
             return false;
         }
         try {
-            int n = nativeInstall(new HashMap<>(props), new HashMap<>(settings));
+            int n = nativeInstall(new HashMap<>(props), new HashMap<>(settings),
+                    absent.toArray(new String[0]));
             installed = (n >= 0);
             if (ConfigManager.isVerboseLoggingEnabled()) {
                 XposedBridge.log(TAG + ": nativeInstall returned " + n);

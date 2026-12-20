@@ -1274,15 +1274,23 @@ public class ConfigManager {
             props = allProperties;
         }
         HashMap<String, String> out = new HashMap<>(props.size() + 8);
+        ProfileSnapshot profile = currentProfile();
         for (Map.Entry<String, String> e : props.entrySet()) {
             String key = e.getKey();
             String v = e.getValue();
-            if (v == null || v.isEmpty()) continue;
             if (isInternalKey(key)) continue;
             String identifier = IdentifierRegistry.identifierForKey(key);
             if (identifier != null && !isIdentifierEnabled(identifier)) continue;
             if (isSuppressedKey(key)) continue;
-            out.put(key, v);
+            if (profile.states().containsKey(key)) {
+                PropertyState state = profile.states().get(key);
+                if (state.kind() == PropertyState.Kind.PASSTHROUGH
+                        || state.kind() == PropertyState.Kind.ABSENT) continue;
+                String resolved = getProfileValue(key);
+                if (resolved != null) out.put(key, resolved);
+            } else if (v != null && !v.isEmpty()) {
+                out.put(key, v);
+            }
         }
 
         // Mirror getSystemProperty's special-cased keys so native sees the same answer.
@@ -1291,15 +1299,24 @@ public class ConfigManager {
             out.put("ro.serialno", serial);
             out.put("ro.boot.serialno", serial);
         }
-        putIfNonEmpty(out, "ro.bootloader", getBuildBootloader());
-        putIfNonEmpty(out, "ro.build.fingerprint", getBuildFingerprint());
-        putIfNonEmpty(out, "ro.build.id", getBuildId());
-        putIfNonEmpty(out, "ro.build.display.id", getBuildDisplay());
-        putIfNonEmpty(out, "ro.build.version.incremental", getBuildVersionIncremental());
+        putResolvedProfileValue(out, "ro.bootloader", getBuildBootloader());
+        putResolvedProfileValue(out, "ro.build.fingerprint", getBuildFingerprint());
+        putResolvedProfileValue(out, "ro.build.id", getBuildId());
+        putResolvedProfileValue(out, "ro.build.display.id", getBuildDisplay());
+        putResolvedProfileValue(out, "ro.build.version.incremental", getBuildVersionIncremental());
 
         for (String key : DERIVED_KEYS) {
-            String v = getSystemProperty(key, null);
-            if (v != null) out.put(key, v);
+            if (MASKED_KEYS.contains(key)) continue;
+            if (profile.states().containsKey(key)) {
+                PropertyState state = profile.states().get(key);
+                if (state.kind() == PropertyState.Kind.PASSTHROUGH
+                        || state.kind() == PropertyState.Kind.ABSENT) continue;
+                String resolved = getProfileValue(key);
+                if (resolved != null) out.put(key, resolved);
+            } else {
+                String v = getSystemProperty(key, null);
+                if (v != null) out.put(key, v);
+            }
         }
 
         return out;
@@ -1330,6 +1347,31 @@ public class ConfigManager {
         if (value != null && !value.isEmpty()) {
             out.put(key, value);
         }
+    }
+
+    private static void putResolvedProfileValue(Map<String, String> out, String key,
+                                                 String legacyValue) {
+        ProfileSnapshot profile = currentProfile();
+        if (!profile.states().containsKey(key)) {
+            putIfNonEmpty(out, key, legacyValue);
+            return;
+        }
+        PropertyState state = profile.states().get(key);
+        if (state.kind() == PropertyState.Kind.PASSTHROUGH
+                || state.kind() == PropertyState.Kind.ABSENT) return;
+        String value = getProfileValue(key);
+        if (value != null) out.put(key, value);
+    }
+
+    public static Set<String> getAbsentProfileKeys() {
+        Set<String> out = new HashSet<>();
+        for (Map.Entry<String, PropertyState> entry : currentProfile().states().entrySet()) {
+            if (entry.getValue().kind() == PropertyState.Kind.ABSENT) {
+                out.add(entry.getKey());
+            }
+        }
+        out.addAll(MASKED_KEYS);
+        return out;
     }
 
     public static synchronized String getBuildFingerprint() {

@@ -16,6 +16,7 @@ SNAPSHOT_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileSnapshotJvmTest.java"
 DEVICE_PRESETS_TEST_SOURCE = ROOT / "tools" / "tests" / "DevicePresetsJvmTest.java"
 TRANSITION_TEST_SOURCE = ROOT / "tools" / "tests" / "ProfileTransitionJvmTest.java"
 RUNTIME_TEST_SOURCE = ROOT / "tools" / "tests" / "RuntimeHooksJvmTest.java"
+NATIVE_STATE_TEST_SOURCE = ROOT / "tools" / "tests" / "NativeStateJvmTest.java"
 ORG_JSON_VERSION = "20250517"
 ORG_JSON_URL = (
     "https://repo1.maven.org/maven2/org/json/json/"
@@ -353,7 +354,8 @@ def main():
             str(classes),
             *(str(source) for source in PRODUCTION_SOURCES + stub_sources
               + [TEST_SOURCE, SNAPSHOT_TEST_SOURCE, DEVICE_PRESETS_TEST_SOURCE,
-                 TRANSITION_TEST_SOURCE, RUNTIME_TEST_SOURCE, preset_test]),
+                 TRANSITION_TEST_SOURCE, RUNTIME_TEST_SOURCE, NATIVE_STATE_TEST_SOURCE,
+                 preset_test]),
         ]
         subprocess.run(compile_command, cwd=ROOT, check=True)
         runtime_classpath = str(classes) + ":" + str(org_json) + ":" + str(android_jar)
@@ -383,6 +385,12 @@ def main():
             raise SystemExit(result.returncode)
         result = subprocess.run(
             ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.RuntimeHooksJvmTest"],
+            cwd=ROOT,
+        )
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        result = subprocess.run(
+            ["java", "-cp", runtime_classpath, "com.devicespooflab.hooks.NativeStateJvmTest"],
             cwd=ROOT,
         )
         if result.returncode != 0:
