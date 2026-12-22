@@ -64,8 +64,8 @@ public final class ProfileTransitionJvmTest {
                 transitions++;
             }
         }
-        require(transitions == 729, "expected 729 transitions, got " + transitions);
-        System.out.println("PASS: 729 ordered preset transitions, idempotence and history independence");
+        require(transitions == 1225, "expected 1225 transitions, got " + transitions);
+        System.out.println("PASS: 1225 ordered preset transitions, idempotence and history independence");
     }
 
     private static void testStateAwareAndroidVersionChange() {

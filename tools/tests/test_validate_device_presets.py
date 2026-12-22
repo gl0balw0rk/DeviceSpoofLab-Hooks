@@ -25,6 +25,17 @@ ADDITIONAL_MODELS = [
     "2203121C",
 ]
 
+PIXEL_MODELS = [
+    "Pixel 8",
+    "Pixel 8 Pro",
+    "Pixel 8a",
+    "Pixel 9",
+    "Pixel 9 Pro",
+    "Pixel 9 Pro XL",
+    "Pixel 9 Pro Fold",
+    "Pixel 9a",
+]
+
 EXPECTED_MODELS = [
     "SM-S918B",
     "SM-S921B",
@@ -53,7 +64,7 @@ EXPECTED_MODELS = [
     "XQ-DQ72",
     "A401SH",
     "2203121C",
-]
+] + PIXEL_MODELS
 
 
 def load_validator():
@@ -121,14 +132,14 @@ class ValidateDevicePresetsTest(unittest.TestCase):
     def test_valid_catalog_returns_no_errors(self):
         self.assertEqual([], load_validator().validate_catalog(make_valid_catalog()))
 
-    def test_repository_catalog_contains_eight_additional_models(self):
+    def test_repository_catalog_contains_additional_and_pixel_models(self):
         validator = load_validator()
         with validator.DEFAULT_CATALOG.open(encoding="utf-8") as source:
             catalog = json.load(source)
-        self.assertEqual(27, len(catalog))
-        self.assertTrue(set(ADDITIONAL_MODELS).issubset(
-            {profile["model"] for profile in catalog}
-        ))
+        self.assertEqual(35, len(catalog))
+        models = {profile["model"] for profile in catalog}
+        self.assertTrue(set(ADDITIONAL_MODELS).issubset(models))
+        self.assertTrue(set(PIXEL_MODELS).issubset(models))
         self.assertEqual([], validator.validate_catalog(catalog))
 
     def test_missing_model_is_rejected(self):
@@ -266,7 +277,7 @@ class ValidateDevicePresetsTest(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 result = load_validator().main([str(path)])
             self.assertEqual(0, result)
-            self.assertIn("27 Android 15 profiles", stdout.getvalue())
+            self.assertIn("35 Android 15 profiles", stdout.getvalue())
 
     def test_cli_returns_nonzero_for_invalid_catalog(self):
         with tempfile.TemporaryDirectory() as directory:

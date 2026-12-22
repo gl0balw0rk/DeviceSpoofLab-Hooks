@@ -37,6 +37,14 @@ EXPECTED_MODELS = (
     "XQ-DQ72",
     "A401SH",
     "2203121C",
+    "Pixel 8",
+    "Pixel 8 Pro",
+    "Pixel 8a",
+    "Pixel 9",
+    "Pixel 9 Pro",
+    "Pixel 9 Pro XL",
+    "Pixel 9 Pro Fold",
+    "Pixel 9a",
 )
 
 REQUIRED_FIELDS = (

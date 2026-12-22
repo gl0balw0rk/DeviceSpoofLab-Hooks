@@ -1,6 +1,6 @@
 # Android 15 device profiles
 
-The built-in catalog contains exactly 27 production Android 15 profiles.
+The built-in catalog contains exactly 35 production Android 15 profiles.
 Every profile has `release: "15"`, `sdk: 35`, an explicit canonical
 fingerprint and a documented build. The machine-readable values used by the
 app live in `app/src/main/assets/device_presets.json`; this document records
@@ -70,6 +70,14 @@ than inferred from a commercial RAM/storage SKU or another device's build.
 | 25 | Xperia 1 V | XQ-DQ72 | `XQ-DQ72` | `67.2.A.3.163` | `067002A003016300521143226` | 2026-03-01 |
 | 26 | AQUOS R9 | A401SH | `Orga` | `SB65C` | `02.00.15` | 2025-08-01 |
 | 27 | Xiaomi 12S Ultra | 2203121C | `thor` | `AQ3A.250226.002` | `OS3.0.6.0.VLACNXM` | 2026-05-01 |
+| 28 | Pixel 8 | Pixel 8 | `shiba` | `BP1A.250505.005.B1` | `13277630` | 2025-05-05 |
+| 29 | Pixel 8 Pro | Pixel 8 Pro | `husky` | `BP1A.250505.005.B1` | `13277630` | 2025-05-05 |
+| 30 | Pixel 8a | Pixel 8a | `akita` | `BP1A.250505.005.B1` | `13277630` | 2025-05-05 |
+| 31 | Pixel 9 | Pixel 9 | `tokay` | `BP1A.250505.005` | `13277524` | 2025-05-05 |
+| 32 | Pixel 9 Pro | Pixel 9 Pro | `caiman` | `BP1A.250505.005` | `13277524` | 2025-05-05 |
+| 33 | Pixel 9 Pro XL | Pixel 9 Pro XL | `komodo` | `BP1A.250505.005` | `13277524` | 2025-05-05 |
+| 34 | Pixel 9 Pro Fold | Pixel 9 Pro Fold | `comet` | `BP1A.250505.005` | `13277524` | 2025-05-05 |
+| 35 | Pixel 9a | Pixel 9a | `tegu` | `BD4A.250505.003` | `13285625` | 2025-05-05 |
 
 ## Default and upgrades
 
@@ -1309,6 +1317,53 @@ Common rules for these eight profiles:
   bootimage/system_dlkm/odm_dlkm remain passthrough.
 - Source: [fixed-commit thor getprop](https://raw.githubusercontent.com/mouseos/ota-archive/b740ea41912737b3c53dc3aa3b2d1225ceaeb7dd/OTA/Google/xiaomi/2203121c/getprop/d429d48b388218e7.json),
   1,675 keys, SHA-256 `11554681f7f0da6267776d38d8d5c787b0b339a21f9f530d59e554b52c1f1c38`.
+
+### 28–35. Google Pixel 8 and Pixel 9 families
+
+**Common source date:** 2026-12-21. The selected builds are the final monthly Android 15 packages published in May 2025, not Android 16/17 packages currently shown by the download pages. [AOSP build numbers](https://source.android.com/docs/setup/reference/build-numbers), the [May 2025 Pixel update announcement](https://support.google.com/pixelphone/thread/342521516/google-pixel-update-may-2025?hl=en), official factory images and full OTA packages identify the builds.
+
+- `brand=google`, `manufacturer=Google`, `name=device=board=hardware=<codename>`; `platform=zuma` with `Tensor G3` for the Pixel 8 family and `platform=zumapro` with `Tensor G4` for Pixel 9. `characteristics=nosdcard`, EGL/Vulkan=`mali`, OpenGL ES version=`196610`.
+- All eight present partitions (`system`, `product`, `system_ext`, `vendor`, `odm`, `bootimage`, `vendor_dlkm`, `system_dlkm`) have the canonical Android 15 fingerprint and no GRF downgrade. `odm` is exposed from `/vendor/odm`; verified-missing `odm_dlkm` is `absent`. System identity is `generic` / `mainline` / `mainline`, not the retail model.
+- All eight are 64-bit-only: `ro.product.cpu.abilist=arm64-v8a`, `abilist64=arm64-v8a`, exact-empty `abilist32`, and `zygote64`. `ro.product.first_api_level` is 34 except Pixel 9a, which shipped with Android 15 and has 35.
+- Exact stock kernel for all eight packages: `6.1.99-android14-11-gd7dac4b14270-ab12946699`. The preserved full banner is `Linux version 6.1.99-android14-11-gd7dac4b14270-ab12946699 (build-user@build-host) (Android (10087095, +pgo, +bolt, +lto, -mlgo, based on r487747c) clang version 17.0.2 (https://android.googlesource.com/toolchain/llvm-project d9f89f4d16663d5012e5c09495f3b30ece3d2362), LLD 17.0.2) #1 SMP PREEMPT Tue Jan 21 13:39:43 UTC 2025`. GrapheneOS kernels were not used. The runtime `kernel.version` value is only `#1 SMP PREEMPT Tue Jan 21 13:39:43 UTC 2025`, matching `uname -v`; the longer banner above is retained solely as `/proc/version` provenance and is not copied into `StructUtsname.version`.
+- Commercial RAM and panel dimensions are not runtime evidence. GPU renderer/vendor strings, `screen.width`, `screen.height`, memory, battery, storage and cpuinfo remain unresolved. `ro.build.version.base_os` and `ro.hardware.power` are passthrough because the recovered exact-build evidence does not assert them. Pixel 9 Pro Fold does not choose between its cover and interior runtime dimensions.
+
+| # | Model | Device | Build / incremental | Density | Cores | First API |
+|---:|---|---|---|---:|---:|---:|
+| 28 | Pixel 8 | `shiba` | `BP1A.250505.005.B1` / `13277630` | 420 | 9 | 34 |
+| 29 | Pixel 8 Pro | `husky` | `BP1A.250505.005.B1` / `13277630` | 480 | 9 | 34 |
+| 30 | Pixel 8a | `akita` | `BP1A.250505.005.B1` / `13277630` | 420 | 9 | 34 |
+| 31 | Pixel 9 | `tokay` | `BP1A.250505.005` / `13277524` | 420 | 8 | 34 |
+| 32 | Pixel 9 Pro | `caiman` | `BP1A.250505.005` / `13277524` | 480 | 8 | 34 |
+| 33 | Pixel 9 Pro XL | `komodo` | `BP1A.250505.005` / `13277524` | 480 | 8 | 34 |
+| 34 | Pixel 9 Pro Fold | `comet` | `BP1A.250505.005` / `13277524` | 390 | 8 | 34 |
+| 35 | Pixel 9a | `tegu` | `BD4A.250505.003` / `13285625` | 420 | 8 | 35 |
+
+| Model | Build date (UTC) | Build host | Bootloader | Baseband |
+|---|---|---|---|---|
+| Pixel 8 | Wed Mar 26 23:12:07 UTC 2025 / `1743030727` | `r-b420135cd668c625-qjhs` | `ripcurrent-15.3-13272266` | `g5300i-241205-250127-B-12973597` |
+| Pixel 8 Pro | Wed Mar 26 23:13:22 UTC 2025 / `1743030802` | `r-b420135cd668c625-g4cc` | `ripcurrent-15.3-13272266` | `g5300i-241205-250127-B-12973597` |
+| Pixel 8a | Wed Mar 26 23:13:55 UTC 2025 / `1743030835` | `r-b420135cd668c625-jfgh` | `akita-15.3-13266201` | `g5300o-241205-250127-B-12973597` |
+| Pixel 9 | Thu Mar 27 00:13:50 UTC 2025 / `1743034430` | `r-12fa058809ba38af-bfhg` | `ripcurrentpro-15.2-13237002` | `g5400c-241205-250127-B-12971716` |
+| Pixel 9 Pro | Thu Mar 27 00:15:06 UTC 2025 / `1743034506` | `r-12fa058809ba38af-130p` | `ripcurrentpro-15.2-13237002` | `g5400c-241205-250127-B-12971716` |
+| Pixel 9 Pro XL | Thu Mar 27 00:16:28 UTC 2025 / `1743034588` | `r-12fa058809ba38af-pmq4` | `ripcurrentpro-15.2-13237002` | `g5400c-241205-250127-B-12971716` |
+| Pixel 9 Pro Fold | Wed Mar 26 23:56:43 UTC 2025 / `1743033403` | `r-12fa058809ba38af-zkc0` | `ripcurrentpro-15.2-13237002` | `g5400c-241205-250127-B-12971716` |
+| Pixel 9a | Fri Mar 28 09:11:15 UTC 2025 / `1743153075` | `r-12fa058809ba38af-40h0` | `tegu-16.0-13238471` | `g5300t-241101-241226-B-12850354` |
+
+**Official packages and SHA-256:**
+
+- **Pixel 8 (`shiba`):** [factory image](https://dl.google.com/dl/android/aosp/shiba-bp1a.250505.005.b1-factory-afdf8d90.zip), SHA-256 `afdf8d90c7011d3834537868a69f4e34f4e5fa4b94572b71598b23caf3d7f320`; [full OTA](https://dl.google.com/dl/android/aosp/shiba-ota-bp1a.250505.005.b1-6214dfec.zip), SHA-256 `6214dfec838ae04545749778c194bc16420c313e854392d1e6ae17a06d2f9e26`.
+- **Pixel 8 Pro (`husky`):** [factory image](https://dl.google.com/dl/android/aosp/husky-bp1a.250505.005.b1-factory-29f5f55f.zip), SHA-256 `29f5f55fb3e85e751c7122d3b2e507772510e5fa7c98da7ec26721e735bc90a4`; [full OTA](https://dl.google.com/dl/android/aosp/husky-ota-bp1a.250505.005.b1-5f2620d8.zip), SHA-256 `5f2620d8b704c6ebd5bcc4077fdc7faa412552c6e2b9a56f8c3304ce4d4b8177`.
+- **Pixel 8a (`akita`):** [factory image](https://dl.google.com/dl/android/aosp/akita-bp1a.250505.005.b1-factory-26869594.zip), SHA-256 `26869594099ad5c1bd70d2303dbe768d4b93bb50d312251d45640ccdc45aae11`; [full OTA](https://dl.google.com/dl/android/aosp/akita-ota-bp1a.250505.005.b1-405428be.zip), SHA-256 `405428be3836aba30e4ba6a001c790c9ff15154beafaa5d03e8c4abff5f663f1`.
+- **Pixel 9 (`tokay`):** [factory image](https://dl.google.com/dl/android/aosp/tokay-bp1a.250505.005-factory-5e869188.zip), SHA-256 `5e8691883c5004c15b72ab941533a44f164b2b6bdbf8393c8987da42ec31bbd8`; [full OTA](https://dl.google.com/dl/android/aosp/tokay-ota-bp1a.250505.005-6c165ea5.zip), SHA-256 `6c165ea5f9a99e1effffb31924ad65067b99ac74c9741720546633eeff607148`.
+- **Pixel 9 Pro (`caiman`):** [factory image](https://dl.google.com/dl/android/aosp/caiman-bp1a.250505.005-factory-f158d94e.zip), SHA-256 `f158d94e5e9209ed9b22a4a4d81b1ae70a1631410adf75d2a2a8297d02d7363a`; [full OTA](https://dl.google.com/dl/android/aosp/caiman-ota-bp1a.250505.005-fa38a01c.zip), SHA-256 `fa38a01c7f3eb8a96b6f9891a5db2b5b7d0492b10087981c0dae4ab3e313b7cd`.
+- **Pixel 9 Pro XL (`komodo`):** [factory image](https://dl.google.com/dl/android/aosp/komodo-bp1a.250505.005-factory-3945a024.zip), SHA-256 `3945a02463894927d1272e46a28a2cf999dc9d5a9db046a9b215157a8404228b`; [full OTA](https://dl.google.com/dl/android/aosp/komodo-ota-bp1a.250505.005-8997fae7.zip), SHA-256 `8997fae7ef176ff6cd7ee35bf1c6435fb3ec30ce2b69b28e572f283e7443e266`.
+- **Pixel 9 Pro Fold (`comet`):** [factory image](https://dl.google.com/dl/android/aosp/comet-bp1a.250505.005-factory-7bab37e3.zip), SHA-256 `7bab37e32a1ef699ec0bb01c6356e1565d8722459ccb975bdf837d03dea9c142`; [full OTA](https://dl.google.com/dl/android/aosp/comet-ota-bp1a.250505.005-d344e885.zip), SHA-256 `d344e8857143f34c9d16429f9de945a3db91ce01b2534654ad4c220fe4ed2630`.
+- **Pixel 9a (`tegu`):** [factory image](https://dl.google.com/dl/android/aosp/tegu-bd4a.250505.003-factory-c76c3c0d.zip), SHA-256 `c76c3c0dda300a58625e7b3694946e2757e7e629e3ee5b3e00aded7c7b56bad4`; [full OTA](https://dl.google.com/dl/android/aosp/tegu-ota-bd4a.250505.003-06eb56e8.zip), SHA-256 `06eb56e8bbaf4c593e730b74285519a82bcc5727ea309d1815c944e5f259d18d`.
+
+- Pixel 8, 8 Pro and 8a use the unified global `.B1` build. Pixel 9, 9 Pro, 9 Pro XL and 9 Pro Fold use global incremental `13277524`; regional `.A1`, `.C1` and `.D1` builds with other incrementals are not mixed. Pixel 9a uses its distinct `BD4A.250505.003` build and bootloader `tegu-16.0-13238471` (the `16.0` bootloader string is intentional).
+- Pixel 9a is absent from the historical Android 15 upgrade list because it launched with Android 15 in 2025. Its build is additionally corroborated by the [official Pixel 9a announcement](https://blog.google/products-and-platforms/devices/pixel/google-pixel-9a/), [AOSP `device-tegu.mk`](https://android.googlesource.com/device/google/tegu/+/refs/tags/android-15.0.0_r31/device-tegu.mk) and [official Android 15 driver binaries](https://developers.google.com/android/drivers#pixel_9a_tegu).
+- The May 2025 Pixel 8 family packages include Google's documented bootloader anti-rollback change. This is relevant to flashing a physical device, but the module does not flash firmware. See the [factory-image warning](https://developers.google.com/android/images#special_instructions_for_updating_pixel_devices_to_the_may_2025_monthly_release).
 
 The audit's `candidate compatible` label does not claim an on-device Xposed or
 Vector test. Those runtime checks remain a separate requirement.

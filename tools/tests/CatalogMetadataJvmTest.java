@@ -21,6 +21,15 @@ public final class CatalogMetadataJvmTest {
             "storage.available_bytes",
     };
 
+    private static final String[] PIXEL_MODELS = {
+            "Pixel 8", "Pixel 8 Pro", "Pixel 8a", "Pixel 9", "Pixel 9 Pro",
+            "Pixel 9 Pro XL", "Pixel 9 Pro Fold", "Pixel 9a",
+    };
+    private static final String PIXEL_KERNEL =
+            "6.1.99-android14-11-gd7dac4b14270-ab12946699";
+    private static final String PIXEL_UNAME_VERSION =
+            "#1 SMP PREEMPT Tue Jan 21 13:39:43 UTC 2025";
+
     private static List<DeviceProfile> profiles;
     private static int passed;
     private static int failed;
@@ -49,6 +58,8 @@ public final class CatalogMetadataJvmTest {
                 CatalogMetadataJvmTest::testAdditionalProfileCore);
         run("additional profiles preserve verified GRF variants and unresolved states",
                 CatalogMetadataJvmTest::testAdditionalProfileEvidence);
+        run("Pixel profiles preserve exact builds, partitions and unresolved runtime state",
+                CatalogMetadataJvmTest::testPixelProfiles);
 
         System.out.println("Catalog metadata result: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
@@ -78,8 +89,10 @@ public final class CatalogMetadataJvmTest {
                 requireKind(snapshot, "gsm.version.baseband", PropertyState.Kind.ABSENT,
                         profile.model + " missing baseband evidence");
             }
-            require(profile.partitionPolicies.get("odm_dlkm") == PropertyState.Kind.PASSTHROUGH,
-                    "odm_dlkm must have an explicit no-fanout policy for " + profile.model);
+            PropertyState.Kind expectedOdmDlkm = isPixelModel(profile.model)
+                    ? PropertyState.Kind.ABSENT : PropertyState.Kind.PASSTHROUGH;
+            require(profile.partitionPolicies.get("odm_dlkm") == expectedOdmDlkm,
+                    "unexpected odm_dlkm no-fanout policy for " + profile.model);
             for (Map.Entry<String, String> entry : profile.props.entrySet()) {
                 if (entry.getKey().contains(".odm_dlkm.")
                         || entry.getKey().startsWith("ro.odm_dlkm.")) {
@@ -278,8 +291,8 @@ public final class CatalogMetadataJvmTest {
     }
 
     private static void testAdditionalProfileCore() {
-        require(profiles.size() == 27,
-                "catalog must contain 27 profiles, got " + profiles.size());
+        require(profiles.size() == 35,
+                "catalog must contain 35 profiles, got " + profiles.size());
         String[][] expected = {
                 {"BGX5", "NaturalAIPhone", "NaturalAIPhone", "AQ3A.250728.001",
                         "202603010850", "2026-01-05",
@@ -413,6 +426,116 @@ public final class CatalogMetadataJvmTest {
         }
     }
 
+    private static void testPixelProfiles() throws Exception {
+        String[][] expected = {
+                {"Pixel 8", "shiba", "BP1A.250505.005.B1", "13277630", "zuma",
+                        "Tensor G3", "420", "9", "34", "ripcurrent-15.3-13272266",
+                        "g5300i-241205-250127-B-12973597"},
+                {"Pixel 8 Pro", "husky", "BP1A.250505.005.B1", "13277630", "zuma",
+                        "Tensor G3", "480", "9", "34", "ripcurrent-15.3-13272266",
+                        "g5300i-241205-250127-B-12973597"},
+                {"Pixel 8a", "akita", "BP1A.250505.005.B1", "13277630", "zuma",
+                        "Tensor G3", "420", "9", "34", "akita-15.3-13266201",
+                        "g5300o-241205-250127-B-12973597"},
+                {"Pixel 9", "tokay", "BP1A.250505.005", "13277524", "zumapro",
+                        "Tensor G4", "420", "8", "34", "ripcurrentpro-15.2-13237002",
+                        "g5400c-241205-250127-B-12971716"},
+                {"Pixel 9 Pro", "caiman", "BP1A.250505.005", "13277524", "zumapro",
+                        "Tensor G4", "480", "8", "34", "ripcurrentpro-15.2-13237002",
+                        "g5400c-241205-250127-B-12971716"},
+                {"Pixel 9 Pro XL", "komodo", "BP1A.250505.005", "13277524", "zumapro",
+                        "Tensor G4", "480", "8", "34", "ripcurrentpro-15.2-13237002",
+                        "g5400c-241205-250127-B-12971716"},
+                {"Pixel 9 Pro Fold", "comet", "BP1A.250505.005", "13277524", "zumapro",
+                        "Tensor G4", "390", "8", "34", "ripcurrentpro-15.2-13237002",
+                        "g5400c-241205-250127-B-12971716"},
+                {"Pixel 9a", "tegu", "BD4A.250505.003", "13285625", "zumapro",
+                        "Tensor G4", "420", "8", "35", "tegu-16.0-13238471",
+                        "g5300t-241101-241226-B-12850354"},
+        };
+        String[] presentPartitions = {"system", "product", "system_ext", "vendor",
+                "odm", "bootimage", "vendor_dlkm", "system_dlkm"};
+        for (String[] row : expected) {
+            DeviceProfile profile = byModel(row[0]);
+            String fingerprint = "google/" + row[1] + "/" + row[1] + ":15/" + row[2]
+                    + "/" + row[3] + ":user/release-keys";
+            require("google".equals(profile.brand) && "Google".equals(profile.manufacturer),
+                    "Pixel brand/manufacturer mismatch for " + row[0]);
+            require(row[0].equals(profile.marketName), "Pixel market name mismatch for " + row[0]);
+            require(row[1].equals(profile.name) && row[1].equals(profile.device)
+                            && row[1].equals(profile.board) && row[1].equals(profile.hardware),
+                    "Pixel codename identity mismatch for " + row[0]);
+            require(row[2].equals(profile.buildId) && row[3].equals(profile.incremental)
+                            && "2025-05-05".equals(profile.securityPatch),
+                    "Pixel build mismatch for " + row[0]);
+            require("15".equals(profile.release) && profile.sdk == 35
+                            && "nosdcard".equals(profile.characteristics),
+                    "Pixel platform version mismatch for " + row[0]);
+            require(fingerprint.equals(profile.fingerprint),
+                    "Pixel fingerprint mismatch for " + row[0]);
+            require(row[4].equals(profile.platform) && row[5].equals(profile.socModel)
+                            && "Google".equals(profile.socManufacturer),
+                    "Pixel SoC identity mismatch for " + row[0]);
+            require(profile.density == Integer.parseInt(row[6])
+                            && profile.cpuCores == Integer.parseInt(row[7])
+                            && profile.screenW == 0 && profile.screenH == 0
+                            && profile.memoryKb == 0,
+                    "Pixel optional hardware values were invented for " + row[0]);
+
+            ProfileSnapshot snapshot = profile.toSnapshot();
+            require(snapshot.isMainFingerprintCanonical(),
+                    "Pixel main fingerprint is not canonical for " + row[0]);
+            requireKind(snapshot, "ro.build.fingerprint", PropertyState.Kind.DERIVED,
+                    row[0] + " main fingerprint must derive from its build");
+            for (String partition : presentPartitions) {
+                require(profile.partitionPolicies.get(partition) == PropertyState.Kind.DERIVED,
+                        row[0] + " partition must be derived: " + partition);
+                String key = "ro." + partition + ".build.fingerprint";
+                require(fingerprint.equals(snapshot.resolve(key)),
+                        row[0] + " partition fingerprint mismatch: " + key);
+                requireKind(snapshot, key, PropertyState.Kind.DERIVED,
+                        row[0] + " partition fingerprint state: " + key);
+            }
+            require(profile.partitionPolicies.get("odm_dlkm") == PropertyState.Kind.ABSENT,
+                    row[0] + " verified missing odm_dlkm must be absent");
+            requireKind(snapshot, "ro.odm_dlkm.build.fingerprint", PropertyState.Kind.ABSENT,
+                    row[0] + " odm_dlkm fingerprint");
+            requireKind(snapshot, "ro.product.odm_dlkm.model", PropertyState.Kind.ABSENT,
+                    row[0] + " odm_dlkm identity");
+
+            assertExact(profile, "ro.product.system.device", "generic");
+            assertExact(profile, "ro.product.system.name", "mainline");
+            assertExact(profile, "ro.product.system.model", "mainline");
+            assertExact(profile, "ro.product.cpu.abilist", "arm64-v8a");
+            assertExact(profile, "ro.product.cpu.abilist64", "arm64-v8a");
+            assertExact(profile, "ro.product.cpu.abilist32", "");
+            assertExact(profile, "ro.product.first_api_level", row[8]);
+            assertExact(profile, "ro.soc.model", row[5]);
+            assertExact(profile, "ro.hardware.egl", "mali");
+            assertExact(profile, "ro.hardware.vulkan", "mali");
+            assertExact(profile, "ro.sf.lcd_density", row[6]);
+            assertExact(profile, "hardware.cpu.cores", row[7]);
+            assertExact(profile, "kernel.osrelease", PIXEL_KERNEL);
+            assertExact(profile, "kernel.version", PIXEL_UNAME_VERSION);
+            setConfig(new HashMap<>(snapshot.toPersistedMap()));
+            require(PIXEL_UNAME_VERSION.equals(ConfigManager.getKernelVersion()),
+                    row[0] + " uname consumer received the /proc/version banner instead of uname -v");
+            assertExact(profile, "ro.bootloader", row[9]);
+            assertExact(profile, "gsm.version.baseband", row[10]);
+            requireKind(snapshot, "ro.build.version.sdk_full", PropertyState.Kind.ABSENT,
+                    row[0] + " Android 15 sdk_full");
+
+            for (String key : new String[]{"gpu.vendor", "gpu.renderer",
+                    "gpu.unmasked_vendor", "gpu.unmasked_renderer",
+                    "screen.width", "screen.height"}) {
+                requireKind(snapshot, key, PropertyState.Kind.PASSTHROUGH,
+                        row[0] + " unresolved runtime field: " + key);
+                require(!snapshot.resolvedValues().containsKey(key),
+                        row[0] + " invented runtime value: " + key);
+            }
+        }
+    }
+
     private static void assertExact(DeviceProfile profile, String key, String expected) {
         ProfileSnapshot snapshot = profile.toSnapshot();
         require(expected.equals(snapshot.resolve(key)),
@@ -427,6 +550,13 @@ public final class CatalogMetadataJvmTest {
         PropertyState state = snapshot.states().get(key);
         require(state != null && state.kind() == kind,
                 message + ": expected " + kind + ", got " + state);
+    }
+
+    private static boolean isPixelModel(String model) {
+        for (String pixel : PIXEL_MODELS) {
+            if (pixel.equals(model)) return true;
+        }
+        return false;
     }
 
     private static DeviceProfile byModel(String model) {
